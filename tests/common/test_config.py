@@ -1315,4 +1315,6 @@ def test_analyze_runtime_limit_default(
     for key, value in overrides.items():
         monkeypatch.setenv(key, str(int(value) if isinstance(value, bool) else value))
 
-    assert Settings().ANALYZE_MAX_RUNTIME_SEC == expected
+    settings = Settings()  # type: ignore[call-arg]
+
+    assert settings.ANALYZE_MAX_RUNTIME_SEC == expected
