@@ -1540,7 +1540,7 @@ than reading `os.environ` directly.
 | `CANCEL_OVERDUE_SEC` | derived, not a variable | `3 * CANCEL_POLL_SEC + 15` (30 s at the default), a property of settings in `common/config.py`; never read from the environment. Always below `REAP_AFTER_SEC` because `CANCEL_POLL_SEC <= HEARTBEAT_SEC <= REAP_AFTER_SEC / 2`. Drives `cancel_overdue` in the API (#411) |
 | `CANCEL_POLL_SEC` | `5` | workers: how often a running job's cancel flag is read (never written) so a user cancel is noticed in seconds; rejected when above `HEARTBEAT_SEC` (#395) |
 | `MAX_ATTEMPTS_TRANSCRIBE` | `2` | transcriber |
-| `INGEST_MAX_RUNTIME_SEC` / `ANALYZE_MAX_RUNTIME_SEC` / `TRANSCRIBE_MAX_RTF` | `600` / `3600` / `3.0` | workers (§11.5); compose passes `ANALYZE_MAX_RUNTIME_SEC` to the analyzer only. The analyze limit is per attempt wall time and includes time blocked on a provider batch: in Anthropic batch mode one job makes 3 sequential batch waits (roster, chunks, reduce; up to 6 with repair rounds), each up to `ANTHROPIC_BATCH_MAX_WAIT_SEC`, so batch mode needs the limit above 3 x that value; a watchdog-killed attempt resumes its recorded batches (#89). CPU Ollama on the deploy host costs about 1.0 to 1.4 s per second of video (#382), so 3600 covers videos up to about 45 to 58 minutes. The default itself awaits an owner decision (#190) |
+| `INGEST_MAX_RUNTIME_SEC` / `ANALYZE_MAX_RUNTIME_SEC` / `TRANSCRIBE_MAX_RTF` | `600` / `7200` (computed) / `3.0` | workers (§11.5); compose passes `ANALYZE_MAX_RUNTIME_SEC` to the analyzer only. The analyze limit is per attempt wall time and includes time blocked on a provider batch: in Anthropic batch mode one job makes 3 sequential batch waits (roster, chunks, reduce; up to 6 with repair rounds), each up to `ANTHROPIC_BATCH_MAX_WAIT_SEC`, so when the variable is unset or empty, batch mode uses max(7200, 3 x that value + 600), 11400 at the defaults, and everything else uses 7200 (an explicit value always wins); a watchdog-killed attempt resumes its recorded batches (#89). CPU Ollama on the deploy host costs about 1.0 to 1.4 s per second of video (#382), so 7200 covers videos up to about 85 to 120 minutes (owner decision on #190) |
 | `TRANSCRIBER_CPUS` | `3.0` | compose |
 | `ALERT_WEBHOOK_URL` | unset (no channel) | planner: secret; `TOOL_FAILURE` / `RESOURCE` dead-letters are POSTed here (#67) |
 | `ALERT_WEBHOOK_FORMAT` | `json` | planner: `json` (`{"text": ...}`, Slack-compatible) or `text` (plain body plus `Title` header, ntfy) |
@@ -2178,7 +2178,7 @@ services:
       OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
       OLLAMA_OUTPUT_RESERVE_TOKENS: ${OLLAMA_OUTPUT_RESERVE_TOKENS:-2048}
       OLLAMA_TIMEOUT_SEC: ${OLLAMA_TIMEOUT_SEC:-900}
-      ANALYZE_MAX_RUNTIME_SEC: ${ANALYZE_MAX_RUNTIME_SEC:-3600}
+      ANALYZE_MAX_RUNTIME_SEC: ${ANALYZE_MAX_RUNTIME_SEC:-}
       ANTHROPIC_BATCH_POLL_SEC: ${ANTHROPIC_BATCH_POLL_SEC:-30}
       ANTHROPIC_BATCH_MAX_WAIT_SEC: ${ANTHROPIC_BATCH_MAX_WAIT_SEC:-3600}
       # The only service that gets the key. From .env or the deploy shell's
@@ -2299,7 +2299,7 @@ the other.
 
 **Hung handlers (#66).** Because the heartbeat thread keeps both of those fresh
 while the main thread is wedged, each job also has a maximum wall-clock runtime:
-`INGEST_MAX_RUNTIME_SEC` (600), `ANALYZE_MAX_RUNTIME_SEC` (3600), and for
+`INGEST_MAX_RUNTIME_SEC` (600), `ANALYZE_MAX_RUNTIME_SEC` (7200; computed in Anthropic batch mode, #190), and for
 `transcribe` the audio duration (`payload.duration_sec`, set by ingest) ×
 `TRANSCRIBE_MAX_RTF` (3.0) plus a fixed 600 s allowance; a transcribe job with
 no duration has no limit. Past the limit the worker stops heartbeating, records

@@ -59,6 +59,10 @@ def _ollama_host_problem(value: str) -> str | None:
     return None
 
 
+# The analyze job cap when ANALYZE_MAX_RUNTIME_SEC is unset (#190).
+ANALYZE_DEFAULT_RUNTIME_SEC = 7200
+
+
 class Settings(BaseSettings):
     """Every backend setting, named exactly as its environment variable."""
 
@@ -180,7 +184,9 @@ class Settings(BaseSettings):
     # hung and the worker exits. transcribe is audio duration x the RTF
     # ceiling (real-time factor: processing time / audio time).
     INGEST_MAX_RUNTIME_SEC: PositiveInt = 600
-    ANALYZE_MAX_RUNTIME_SEC: PositiveInt = 3600
+    # Unset or empty: ANALYZE_DEFAULT_RUNTIME_SEC, raised in Anthropic batch
+    # mode to cover its sequential batch waits (#190). Always an int once built.
+    ANALYZE_MAX_RUNTIME_SEC: PositiveInt = Field(default=None, validate_default=True)
     TRANSCRIBE_MAX_RTF: PositiveFloat = 3.0
 
     # Operator alerts for TOOL_FAILURE / RESOURCE dead-letters (#67). The URL
@@ -308,6 +314,19 @@ class Settings(BaseSettings):
                 f"OLLAMA_NUM_CTX ({ctx})"
             )
         return value
+
+    @field_validator("ANALYZE_MAX_RUNTIME_SEC", mode="before")
+    @classmethod
+    def _analyze_runtime_default(cls, value: Any, info: ValidationInfo) -> Any:
+        if value is not None and value != "":
+            return value
+        data = info.data
+        if data.get("SUMMARIZER") == "anthropic" and data.get("ANTHROPIC_BATCH"):
+            # One job waits on 3 batches in a row (roster, chunks, reduce), plus
+            # 600 s for everything else.
+            wait = data.get("ANTHROPIC_BATCH_MAX_WAIT_SEC", 0)
+            return max(ANALYZE_DEFAULT_RUNTIME_SEC, 3 * wait + 600)
+        return ANALYZE_DEFAULT_RUNTIME_SEC
 
     @field_validator("OVERLAP_SEC")
     @classmethod

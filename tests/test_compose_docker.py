@@ -207,7 +207,7 @@ def test_ollama_num_ctx_override_reaches_the_analyzer_only(
     assert analyzer["OLLAMA_NUM_CTX"] == "16384"
     assert analyzer["OLLAMA_OUTPUT_RESERVE_TOKENS"] == "2048"
     assert analyzer["OLLAMA_TIMEOUT_SEC"] == "900"
-    assert analyzer["ANALYZE_MAX_RUNTIME_SEC"] == "3600"
+    assert analyzer["ANALYZE_MAX_RUNTIME_SEC"] == ""
     for name in ("planner", "transcriber", "api", "migrate"):
         assert not set(keys) & set(_env(services, name)), name
 
