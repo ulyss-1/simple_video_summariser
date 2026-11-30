@@ -178,8 +178,8 @@ Then edit `.env`:
 - **Free providers with the local fallback (#392, after #393 is deployed)** — set
   `SUMMARIZER=free`, `FREE_LLM_LOCAL_FALLBACK=1` and `OLLAMA_NUM_CTX=16384`, and
   raise `ANALYZE_MAX_RUNTIME_SEC`: `gemma4:e4b` needs 62 to 75 s of model time per
-  minute of video, so a video of about 50 minutes or more that runs mostly on the
-  local model exceeds the default 3600. Section 8 covers `ollama pull`.
+  minute of video, so a video of about 95 minutes or more that runs mostly on the
+  local model exceeds the default 7200. Section 8 covers `ollama pull`.
 
 - **`COMPOSE_FILE=compose.yml`** — add this line. It stops a bare
   `docker compose` on the host from merging the dev overlay
@@ -534,13 +534,13 @@ ID can start with `-`).
 
 ### Wait
 
-One loop, polling every 30 s with a deadline of 70 minutes. The deadline is
-`INGEST_MAX_RUNTIME_SEC` + `ANALYZE_MAX_RUNTIME_SEC`, 600 + 3600 s by default.
+One loop, polling every 30 s with a deadline of 130 minutes. The deadline is
+`INGEST_MAX_RUNTIME_SEC` + `ANALYZE_MAX_RUNTIME_SEC`, 600 + 7200 s by default.
 It stops early on `done`, `failed` or `unavailable`, and at the deadline it
 prints the last status it saw instead of waiting forever:
 
 ```bash
-deadline=$((SECONDS + 4200))
+deadline=$((SECONDS + 7800))
 while :; do
   status=$(curl -s http://127.0.0.1:8080/api/videos/iG9CE55wbtY |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])') || status=unknown

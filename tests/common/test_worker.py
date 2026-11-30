@@ -1874,10 +1874,10 @@ def _settings(**overrides: Any) -> Settings:
     return Settings(DATABASE_URL="postgresql://u:p@h/db", **overrides)  # type: ignore[arg-type]
 
 
-def test_default_limits_are_ingest_10_minutes_and_analyze_1_hour() -> None:
+def test_default_limits_are_ingest_10_minutes_and_analyze_2_hours() -> None:
     settings = _settings()
     assert default_runtime_limit_sec(settings, make_job(kind="ingest")) == 600
-    assert default_runtime_limit_sec(settings, make_job(kind="analyze")) == 3600
+    assert default_runtime_limit_sec(settings, make_job(kind="analyze")) == 7200
 
 
 def test_the_per_kind_limits_are_configurable() -> None:

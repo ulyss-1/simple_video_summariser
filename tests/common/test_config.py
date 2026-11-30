@@ -1294,3 +1294,25 @@ def test_cancelled_job_retention_defaults_to_seven_days_and_must_be_positive() -
     assert build_settings(DATABASE_URL=DB_URL).CANCELLED_JOB_RETENTION_DAYS == 7
     with pytest.raises(ValidationError):
         build_settings(DATABASE_URL=DB_URL, CANCELLED_JOB_RETENTION_DAYS=0)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, 7200),
+        ({"ANALYZE_MAX_RUNTIME_SEC": ""}, 7200),
+        ({"SUMMARIZER": "anthropic"}, 11400),
+        ({"SUMMARIZER": "anthropic", "ANTHROPIC_BATCH_MAX_WAIT_SEC": 7200}, 22200),
+        ({"SUMMARIZER": "anthropic", "ANTHROPIC_BATCH_MAX_WAIT_SEC": 60}, 7200),
+        ({"SUMMARIZER": "anthropic", "ANTHROPIC_BATCH": False}, 7200),
+        ({"SUMMARIZER": "anthropic", "ANALYZE_MAX_RUNTIME_SEC": 900}, 900),
+    ],
+)
+def test_analyze_runtime_limit_default(
+    monkeypatch: pytest.MonkeyPatch, overrides: dict[str, object], expected: int
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/db")
+    for key, value in overrides.items():
+        monkeypatch.setenv(key, str(int(value) if isinstance(value, bool) else value))
+
+    assert Settings().ANALYZE_MAX_RUNTIME_SEC == expected

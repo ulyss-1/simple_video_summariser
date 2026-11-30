@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from common.config import Settings
+from common.config import ANALYZE_DEFAULT_RUNTIME_SEC, Settings
 from common.errors import ErrorClass
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -172,9 +172,7 @@ def section(doc: str) -> str:
 @pytest.fixture(scope="module")
 def caps_sec() -> int:
     settings = Settings.model_fields
-    return int(settings["INGEST_MAX_RUNTIME_SEC"].default) + int(
-        settings["ANALYZE_MAX_RUNTIME_SEC"].default
-    )
+    return int(settings["INGEST_MAX_RUNTIME_SEC"].default) + ANALYZE_DEFAULT_RUNTIME_SEC
 
 
 # --- the real file -------------------------------------------------------

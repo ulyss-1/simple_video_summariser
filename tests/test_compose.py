@@ -230,7 +230,7 @@ def test_migrate_uses_the_anchor_and_workers_merge_it() -> None:
                 "OLLAMA_NUM_CTX": "8192",
                 "OLLAMA_OUTPUT_RESERVE_TOKENS": "2048",
                 "OLLAMA_TIMEOUT_SEC": "900",
-                "ANALYZE_MAX_RUNTIME_SEC": "3600",
+                "ANALYZE_MAX_RUNTIME_SEC": "",
                 "ANTHROPIC_BATCH_POLL_SEC": "30",
                 "ANTHROPIC_BATCH_MAX_WAIT_SEC": "3600",
             },
@@ -299,6 +299,8 @@ def test_ollama_llm_defaults_equal_settings_in_compose_and_env_example() -> None
     defaults = {}
     for key in OLLAMA_LLM_KEYS:
         default = Settings.model_fields[key].default
+        if key == "ANALYZE_MAX_RUNTIME_SEC":
+            default = ""  # computed in Settings when empty (#190)
         defaults[key] = default
         assert f"      {key}: ${{{key}:-{default}}}\n" in block + "\n"
         assert f"\n{key}={default}\n" in env_text
@@ -332,7 +334,7 @@ def test_anthropic_batch_wait_defaults_equal_settings_in_compose_and_env_example
 def test_env_example_says_batch_mode_needs_a_higher_analyze_limit() -> None:
     # The comment block directly above ANALYZE_MAX_RUNTIME_SEC= in .env.example.
     lines = (REPO_ROOT / ".env.example").read_text().splitlines()
-    end = lines.index(f"ANALYZE_MAX_RUNTIME_SEC={3600}")
+    end = lines.index("ANALYZE_MAX_RUNTIME_SEC=")
     start = end
     while start > 0 and lines[start - 1].startswith("#"):
         start -= 1
