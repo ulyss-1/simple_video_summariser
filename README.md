@@ -19,7 +19,7 @@ run in.
 Install the units and make them wait for a synchronised clock. Without the
 wait, a catch-up run right after boot can start before NTP corrects a wrong
 hardware clock, and R2 rejects the request.
-
+## test
 ```bash
 sudo ops/host/install-pg-backup-units.sh --user "$USER"
 # for chrony; with systemd-timesyncd enable systemd-time-wait-sync.service instead
