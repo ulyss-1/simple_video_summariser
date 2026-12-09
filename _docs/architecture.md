@@ -1136,8 +1136,10 @@ becomes a query rather than a guess.
 video to Cohere Transcribe 2 (GGUF `q8_0`, CrispASR on CPU, `adapters/transcription/cohere.py`)
 only when the job payload's `language` is `en` or `en-*`. No language, any other language
 (the model knows 14, not Ukrainian or Russian) and an on-demand re-transcription (#415)
-use Whisper. If the engine raises, returns nothing or returns under 20 words per audio
-minute (clips over 60 s), Whisper runs in the same job and `engine_meta` records
+use Whisper. If the engine raises, returns nothing, returns under 20 words per audio
+minute (clips over 60 s) or returns text in which common English words are under 8 percent
+(30 words or more; Ukrainian audio mistagged `en` comes out as full-length gibberish, with
+about 1 percent), Whisper runs in the same job and `engine_meta` records
 `fallback_from` and `fallback_reason`. The audio is cut at quiet points into 20-30 s windows.
 `transcripts.source` stays `whisper` (it means "speech-to-text"); `engine_meta.engine` and
 `.model` say which engine ran. The default is `whisper`.

@@ -1061,8 +1061,12 @@ def test_without_history_the_estimate_is_the_default_and_marked_so(
 # ------------------------------------------------- English-only engine (#442)
 
 
+#: 60 words of what an English engine makes of Ukrainian audio: plenty, none English.
+GIBBERISH = "Ale nastaw czas, poisate diplomno robotu na devenosto storino. " * 7
+
+
 def english(outcome: TranscriptResult | BaseException | None = None) -> EnglishEngine:
-    spoken = tuple(Segment(float(i), float(i + 1), "ten words " * 5) for i in range(5))
+    spoken = tuple(Segment(float(i), float(i + 1), "that is the end of it " * 2) for i in range(5))
     fake = FakeTranscriber(outcome if outcome is not None else result(spoken))
     return EnglishEngine(fake, "cohere-transcribe-2.0-nano", "q8_0")
 
@@ -1118,6 +1122,7 @@ def test_other_unknown_or_forced_videos_use_whisper(
         (TransientNetworkError("offline"), "TransientNetworkError"),
         (result(()), "empty"),
         (result((Segment(0.0, 1.0, "only a few words"),)), "too_little_text"),
+        (result((Segment(0.0, 60.0, GIBBERISH),)), "not_english"),
     ],
 )
 def test_a_failing_or_implausible_english_engine_falls_back_to_whisper(
@@ -1135,6 +1140,19 @@ def test_a_failing_or_implausible_english_engine_falls_back_to_whisper(
     meta = saved_meta(rig)
     assert meta["fallback_from"] == "cohere-transcribe-2.0-nano"
     assert meta["fallback_reason"] == reason
+
+
+def test_too_few_words_to_judge_the_language_are_accepted(
+    conn: psycopg.Connection[Any], head_dsn: str, tmp_path: Path
+) -> None:
+    # A short jingle or a name list may hold no common English word at all.
+    spoken = (Segment(0.0, 20.0, "Python Rust Haskell " * 8),)
+    engine = english(result(spoken))
+    rig = Rig(conn, head_dsn, tmp_path, english_engine=engine, audio=FakeAudio(duration=40.0))
+
+    rig.run(payload={"language": "en"})
+
+    assert rig.transcriber.calls == []
 
 
 def test_a_cancelled_english_transcription_does_not_fall_back(

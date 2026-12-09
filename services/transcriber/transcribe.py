@@ -24,6 +24,7 @@ The attempt cap is the queue's business (#11), not the handler's.
 from __future__ import annotations
 
 import math
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -59,6 +60,17 @@ _PROGRESS_STEPS = 10
 #: Below this many words per audio minute the English engine's output is not
 #: trusted and Whisper runs instead (#442). Speech runs at about 100-180.
 MIN_WORDS_PER_MINUTE = 20
+#: Common words that English speech cannot avoid and other languages rarely share.
+#: Audio in another language but tagged ``en`` comes out of the English engine as
+#: phonetic gibberish of normal length, so only the words themselves give it away.
+_ENGLISH_WORDS = frozenset(
+    {"and", "are", "be", "but", "for", "have", "is", "it", "not", "of", "that", "the", "they"}
+    | {"this", "was", "we", "what", "with", "you"}
+)
+#: Measured for #442: at least 0.2 of an English transcript, about 0.01 of gibberish.
+_MIN_ENGLISH_SHARE = 0.08
+#: Fewer words than this are too few to judge the language by.
+_MIN_WORDS_TO_JUDGE = 30
 #: Wall seconds after which a quiet transcription prints another line (issue #96).
 HEARTBEAT_SEC = 30.0
 #: How long to defer a transcribe job when AUDIO_DIR is below the free-space
@@ -162,13 +174,18 @@ def _is_english(language: str | None) -> bool:
     return language.strip().lower().replace("_", "-").split("-", 1)[0] == "en"
 
 
-def _too_little_text(result: TranscriptResult, duration_sec: float) -> str | None:
-    """Why ``result`` is not plausible for ``duration_sec`` of audio, if it is not."""
-    words = sum(len(segment.text.split()) for segment in result.segments)
+def _implausible(result: TranscriptResult, duration_sec: float) -> str | None:
+    """Why ``result`` is not plausible English for ``duration_sec`` of audio, if it is not."""
+    text = " ".join(segment.text for segment in result.segments)
+    words = len(text.split())
     if words == 0:
         return "empty"
     if duration_sec > 60 and words < MIN_WORDS_PER_MINUTE * duration_sec / 60:
         return "too_little_text"
+    spoken = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text.lower())
+    english = sum(word in _ENGLISH_WORDS for word in spoken)
+    if len(spoken) >= _MIN_WORDS_TO_JUDGE and english < _MIN_ENGLISH_SHARE * len(spoken):
+        return "not_english"
     return None
 
 
@@ -350,7 +367,7 @@ def make_transcribe_handler(
                 error=str(exc)[:500],
             )
         else:
-            problem = _too_little_text(result, audio.duration_sec)
+            problem = _implausible(result, audio.duration_sec)
             if problem is None:
                 return result, {}
             reason = problem
