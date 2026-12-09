@@ -74,6 +74,9 @@ import psycopg
 import structlog
 from pydantic import ValidationError
 
+from adapters.transcription.cohere import COMPUTE_TYPE as COHERE_COMPUTE_TYPE
+from adapters.transcription.cohere import MODELS as COHERE_MODELS
+from adapters.transcription.cohere import CohereTranscriber
 from adapters.transcription.faster_whisper import FasterWhisperTranscriber
 from adapters.youtube.audio import YouTubeAudio
 from adapters.youtube.metadata import YouTubeMetadata
@@ -106,7 +109,7 @@ from services.transcriber.ingest import (
     warn_if_prefer_whisper,
 )
 from services.transcriber.persist import Chunker
-from services.transcriber.transcribe import make_transcribe_handler
+from services.transcriber.transcribe import EnglishEngine, make_transcribe_handler
 
 _log = structlog.get_logger(__name__)
 
@@ -140,6 +143,18 @@ def default_transcriber_factory(settings: Settings) -> Callable[[], Transcriber]
         )
 
     return build
+
+
+def english_engine(settings: Settings) -> EnglishEngine | None:
+    """The engine for English videos (#442), or ``None`` when it is Whisper."""
+    name = settings.STT_ENGINE_EN
+    if name == "whisper":
+        return None
+    return EnglishEngine(
+        transcriber=LazyTranscriber(lambda: CohereTranscriber(name, settings.WHISPER_THREADS)),
+        model=COHERE_MODELS[name][0],
+        compute_type=COHERE_COMPUTE_TYPE,
+    )
 
 
 class LazyTranscriber:
@@ -301,6 +316,7 @@ def build_handlers(
     split = chunker if chunker is not None else chunk_segments
 
     warn_if_prefer_whisper(settings)
+    english = english_engine(settings)
 
     def ingest(job: Job, ctx: JobContext) -> None:
         with closing(open_connection()) as conn:
@@ -323,6 +339,7 @@ def build_handlers(
                 settings=settings,
                 # The local-LLM / Whisper exclusion (#393); a gate per job, its own connection.
                 whisper_gate=WhisperGate(open_connection),
+                english_engine=english,
             )(job, ctx)
 
     return {"ingest": ingest, "transcribe": transcribe}
@@ -469,6 +486,7 @@ def _run(
         whisper_model=settings.WHISPER_MODEL,
         whisper_compute=settings.WHISPER_COMPUTE,
         whisper_threads=settings.WHISPER_THREADS,
+        stt_engine_en=settings.STT_ENGINE_EN,
         audio_dir=str(settings.AUDIO_DIR),
         audio_keep=settings.AUDIO_KEEP,
     )

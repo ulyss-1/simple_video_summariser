@@ -954,3 +954,13 @@ def test_transcriber_documents_an_optional_read_only_cookie_mount() -> None:
     for name in SERVICES:
         if name != "transcriber":
             assert "YTDLP_COOKIE_FILE" not in _block(name)
+
+
+def test_the_english_stt_engine_is_on_the_transcriber_only_and_off_by_default() -> None:
+    from common.config import Settings
+
+    assert Settings.model_fields["STT_ENGINE_EN"].default == "whisper"
+    assert "STT_ENGINE_EN: ${STT_ENGINE_EN:-whisper}" in _block("transcriber")
+    assert "\nSTT_ENGINE_EN=whisper\n" in (REPO_ROOT / ".env.example").read_text()
+    for name in ("db", "migrate", "api", "planner", "analyzer", "web"):
+        assert "STT_ENGINE_EN" not in _block(name)

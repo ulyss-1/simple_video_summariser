@@ -203,6 +203,8 @@ services:
       # Moves together with TRANSCRIBER_CPUS below: threads above the CPU
       # quota only oversubscribe it. 3 threads for the default 3.0 CPUs.
       WHISPER_THREADS: ${WHISPER_THREADS:-3}
+      # Engine for English videos (#442): whisper, cohere-nano or cohere-2b.
+      STT_ENGINE_EN: ${STT_ENGINE_EN:-whisper}
       # Captions first (#416). PREFER_WHISPER=1 ignores captions: not for production.
       PREFER_WHISPER: ${PREFER_WHISPER:-0}
       AUTO_CAPTION_FALLBACK: ${AUTO_CAPTION_FALLBACK:-1}

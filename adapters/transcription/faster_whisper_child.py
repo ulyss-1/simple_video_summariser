@@ -24,6 +24,8 @@ import threading
 from collections.abc import Callable
 from typing import Any, BinaryIO
 
+from adapters.transcription.cohere import ENGINE as COHERE_ENGINE
+from adapters.transcription.cohere import CohereTranscriber
 from adapters.transcription.faster_whisper import (
     KIND_MEMORY,
     KIND_NETWORK,
@@ -45,9 +47,13 @@ def run_request(request: dict[str, Any], send: Callable[[dict[str, Any]], None])
     """Do the work of one request; every outcome is a message through ``send``."""
     try:
         audio = request["audio"]
-        transcriber = FasterWhisperTranscriber(
-            request["model"], request["compute_type"], request["threads"]
-        )
+        transcriber: FasterWhisperTranscriber
+        if request.get("engine") == COHERE_ENGINE:
+            transcriber = CohereTranscriber(request["model"], request["threads"])
+        else:
+            transcriber = FasterWhisperTranscriber(
+                request["model"], request["compute_type"], request["threads"]
+            )
         result = transcriber.transcribe(
             AudioRef(
                 rel_path=audio["rel_path"],

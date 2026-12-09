@@ -13,3 +13,6 @@
 # PyAV 19 removed that argument.
 faster-whisper==1.2.1
 av==18.1.0  # hold: faster-whisper 1.2.1 passes metadata_errors to av.open, which PyAV 19 removed (#76)
+# Runtime for the optional English-only Cohere engine (#442): ships its own ggml
+# and OpenBLAS libraries, needs only numpy.
+crispasr==0.8.58
