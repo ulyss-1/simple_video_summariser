@@ -1155,6 +1155,32 @@ def test_too_few_words_to_judge_the_language_are_accepted(
     assert rig.transcriber.calls == []
 
 
+def test_a_fallback_reports_whisper_progress_and_estimate_from_the_start(
+    make_rig: Callable[..., Rig],
+) -> None:
+    # The English engine reaches the end of the audio before its output is rejected.
+    engine = english(result(()))
+    assert isinstance(engine.transcriber, FakeTranscriber)
+    engine.transcriber.progress = (60.0, 120.0)
+    stored: list[Any] = []
+    rig = make_rig(
+        transcriber=FakeTranscriber(progress=(24.0, 60.0)),
+        audio=FakeAudio(duration=120.0),
+        english_engine=engine,
+        WHISPER_MODEL="tiny",
+        WHISPER_COMPUTE="int8",
+    )
+    rig.transcriber.on_call = lambda _audio: stored.append(_stored_progress(rig))
+    _add_rtf_history(rig, 0.5)
+
+    rig.run(payload={"language": "en"})
+
+    lines = [r for r in rig.logs.records("info") if r.get("event") == "transcribe progress"]
+    assert [r["done_sec"] for r in lines] == [60.0, 120.0, 24.0, 60.0]
+    assert stored[0]["done_sec"] == 0.0  # not the 120 s the English engine reached
+    assert stored[0]["estimated_sec"] == 60.0  # Whisper's history, not the English engine's
+
+
 def test_a_cancelled_english_transcription_does_not_fall_back(
     conn: psycopg.Connection[Any], head_dsn: str, tmp_path: Path
 ) -> None:

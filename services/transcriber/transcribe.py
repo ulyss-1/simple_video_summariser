@@ -320,6 +320,18 @@ def make_transcribe_handler(
         if english is not None:
             result, fallback = try_english(english, audio, on_progress, ctx)
         if result is None:
+            if fallback:
+                # Whisper starts over: a new reporter (the old one keeps its high-water
+                # mark and would stay silent), and Whisper's own speed for the estimate.
+                history = rtf_history(
+                    conn, settings.WHISPER_MODEL, settings.WHISPER_COMPUTE, HISTORY_SIZE
+                )
+                conn.commit()
+                report = progress_reporter(ctx, audio.duration_sec, clock=clock)
+                ticker.set_target(audio.duration_sec, estimate_effort(audio.duration_sec, history))
+                ticker.begin()
+                ticker.note(0.0)
+                ticker.tick()
             result = transcriber.transcribe(
                 audio,
                 language=language,
