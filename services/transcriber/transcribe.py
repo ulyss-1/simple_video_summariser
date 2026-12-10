@@ -24,10 +24,12 @@ The attempt cap is the queue's business (#11), not the handler's.
 from __future__ import annotations
 
 import math
+import re
 import shutil
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -37,9 +39,9 @@ import psycopg
 from adapters.youtube.metadata import watch_url
 from common.chunking import chunk_strategy
 from common.config import Settings
-from common.errors import BugError, Defer, LocalLlmBusy, PermanentSourceError
+from common.errors import BugError, Cancelled, Defer, LocalLlmBusy, PermanentSourceError
 from common.llm_lock import NullWhisperGate, WhisperGateLike, log_deferral
-from common.models import AudioRef, AudioSource, Transcriber
+from common.models import AudioRef, AudioSource, Transcriber, TranscriptResult
 from common.progress import HISTORY_SIZE, estimate_effort
 from common.queue import Job, JobQueue
 from common.repo.media import delete_media, register_media
@@ -55,6 +57,20 @@ from services.transcriber.persist import (
 from services.transcriber.progress import JobProgressWriter, ProgressTicker, ticking
 
 _PROGRESS_STEPS = 10
+#: Below this many words per audio minute the English engine's output is not
+#: trusted and Whisper runs instead (#442). Speech runs at about 100-180.
+MIN_WORDS_PER_MINUTE = 20
+#: Common words that English speech cannot avoid and other languages rarely share.
+#: Audio in another language but tagged ``en`` comes out of the English engine as
+#: phonetic gibberish of normal length, so only the words themselves give it away.
+_ENGLISH_WORDS = frozenset(
+    {"and", "are", "be", "but", "for", "have", "is", "it", "not", "of", "that", "the", "they"}
+    | {"this", "was", "we", "what", "with", "you"}
+)
+#: Measured for #442: at least 0.2 of an English transcript, about 0.01 of gibberish.
+_MIN_ENGLISH_SHARE = 0.08
+#: Fewer words than this are too few to judge the language by.
+_MIN_WORDS_TO_JUDGE = 30
 #: Wall seconds after which a quiet transcription prints another line (issue #96).
 HEARTBEAT_SEC = 30.0
 #: How long to defer a transcribe job when AUDIO_DIR is below the free-space
@@ -151,6 +167,37 @@ def _language(job: Job, ctx: JobContext) -> str | None:
     return None
 
 
+def _is_english(language: str | None) -> bool:
+    """Only a language positively known to be English; unknown is not."""
+    if language is None:
+        return False
+    return language.strip().lower().replace("_", "-").split("-", 1)[0] == "en"
+
+
+def _implausible(result: TranscriptResult, duration_sec: float) -> str | None:
+    """Why ``result`` is not plausible English for ``duration_sec`` of audio, if it is not."""
+    text = " ".join(segment.text for segment in result.segments)
+    words = len(text.split())
+    if words == 0:
+        return "empty"
+    if duration_sec > 60 and words < MIN_WORDS_PER_MINUTE * duration_sec / 60:
+        return "too_little_text"
+    spoken = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text.lower())
+    english = sum(word in _ENGLISH_WORDS for word in spoken)
+    if len(spoken) >= _MIN_WORDS_TO_JUDGE and english < _MIN_ENGLISH_SHARE * len(spoken):
+        return "not_english"
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class EnglishEngine:
+    """The optional engine for English videos (#442); Whisper stays the fallback."""
+
+    transcriber: Transcriber
+    model: str
+    compute_type: str
+
+
 def _unlink_under(audio_dir: Path, rel_path: str, ctx: JobContext) -> None:
     """Delete ``audio_dir / rel_path``; a missing file is fine, a path outside is refused."""
     root = audio_dir.resolve()
@@ -173,6 +220,7 @@ def make_transcribe_handler(
     disk_usage: Callable[[Path], Any] = shutil.disk_usage,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     whisper_gate: WhisperGateLike | None = None,
+    english_engine: EnglishEngine | None = None,
 ) -> Callable[[Job, JobContext], None]:
     """Build the handler. ``connect`` opens one connection per job, closed when it ends.
 
@@ -265,12 +313,31 @@ def make_transcribe_handler(
                 ticker.note(done_sec)
 
         ticker.begin()
-        result = transcriber.transcribe(
-            audio,
-            language=_language(job, ctx),
-            on_progress=on_progress,
-            cancelled=lambda: ctx.cancelled,
-        )
+        language = _language(job, ctx)
+        fallback: dict[str, Any] = {}
+        result = None
+        english = engine_for(job, language)
+        if english is not None:
+            result, fallback = try_english(english, audio, on_progress, ctx)
+        if result is None:
+            if fallback:
+                # Whisper starts over: a new reporter (the old one keeps its high-water
+                # mark and would stay silent), and Whisper's own speed for the estimate.
+                history = rtf_history(
+                    conn, settings.WHISPER_MODEL, settings.WHISPER_COMPUTE, HISTORY_SIZE
+                )
+                conn.commit()
+                report = progress_reporter(ctx, audio.duration_sec, clock=clock)
+                ticker.set_target(audio.duration_sec, estimate_effort(audio.duration_sec, history))
+                ticker.begin()
+                ticker.note(0.0)
+                ticker.tick()
+            result = transcriber.transcribe(
+                audio,
+                language=language,
+                on_progress=on_progress,
+                cancelled=lambda: ctx.cancelled,
+            )
 
         save_transcript_with_chunks(
             conn,
@@ -280,10 +347,49 @@ def make_transcribe_handler(
             language=result.language,
             speaker_source="none",
             segments=result.segments,
-            engine_meta=_with_caption_reason(job, result.engine_meta),
+            engine_meta=_with_caption_reason(job, {**result.engine_meta, **fallback}),
             chunker=chunker,
         )
         hand_off(job, ctx, has_chunks=bool(result.segments))
+
+    def engine_for(job: Job, language: str | None) -> EnglishEngine | None:
+        # An on-demand re-transcription (#415) always means Whisper.
+        if job.payload.get("force_whisper") is True or not _is_english(language):
+            return None
+        return english_engine
+
+    def try_english(
+        english: EnglishEngine,
+        audio: AudioRef,
+        on_progress: Callable[[float], None],
+        ctx: JobContext,
+    ) -> tuple[TranscriptResult | None, dict[str, Any]]:
+        """The English engine's result, or ``None`` and why Whisper has to run."""
+        try:
+            result = english.transcriber.transcribe(
+                audio, language="en", on_progress=on_progress, cancelled=lambda: ctx.cancelled
+            )
+        except Cancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 - any failure of the optional engine falls back
+            reason = type(exc).__name__
+            ctx.logger.warning(
+                "English speech-to-text failed; falling back to Whisper",
+                model=english.model,
+                error=str(exc)[:500],
+            )
+        else:
+            problem = _implausible(result, audio.duration_sec)
+            if problem is None:
+                return result, {}
+            reason = problem
+            ctx.logger.warning(
+                "English speech-to-text output is implausible; falling back to Whisper",
+                model=english.model,
+                reason=reason,
+            )
+        ctx.check_cancelled()
+        return None, {"fallback_from": english.model, "fallback_reason": reason}
 
     def discard_audio(conn: psycopg.Connection[Any], job: Job, ctx: JobContext, audio: AudioRef) -> None:
         # File first, row second: a crash in between leaves a row pointing at a
@@ -323,7 +429,13 @@ def make_transcribe_handler(
                 transcribe_holding_lock(conn, job, ctx)
 
     def transcribe_holding_lock(conn: psycopg.Connection[Any], job: Job, ctx: JobContext) -> None:
-        history = rtf_history(conn, settings.WHISPER_MODEL, settings.WHISPER_COMPUTE, HISTORY_SIZE)
+        english = engine_for(job, _language(job, ctx))
+        history = rtf_history(
+            conn,
+            english.model if english else settings.WHISPER_MODEL,
+            english.compute_type if english else settings.WHISPER_COMPUTE,
+            HISTORY_SIZE,
+        )
         conn.commit()
         expected = _payload_duration(job)
         ticker_writer = JobProgressWriter(connect, job)

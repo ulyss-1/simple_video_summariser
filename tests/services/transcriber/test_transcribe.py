@@ -38,6 +38,7 @@ from common.repo.transcripts import save_transcript
 from services.transcriber.transcribe import (
     HEARTBEAT_SEC,
     LOW_DISK_DEFER,
+    EnglishEngine,
     make_transcribe_handler,
 )
 from tests.services.transcriber.fakes import make_ctx, make_job, make_settings
@@ -184,6 +185,7 @@ class Rig:
         disk_usage: Callable[[Path], Any] | None = None,
         now: Callable[[], datetime] | None = None,
         whisper_gate: Any = None,
+        english_engine: Any = None,
         **settings: Any,
     ) -> None:
         self.conn = conn
@@ -206,6 +208,8 @@ class Rig:
             seams["now"] = now
         if whisper_gate is not None:
             seams["whisper_gate"] = whisper_gate
+        if english_engine is not None:
+            seams["english_engine"] = english_engine
         self.handler = make_transcribe_handler(
             connect=self._connect,
             queue=self.queue,
@@ -1052,3 +1056,138 @@ def test_without_history_the_estimate_is_the_default_and_marked_so(
 
     assert seen[0]["estimate_source"] == "default"
     assert seen[0]["estimated_sec"] > 0
+
+
+# ------------------------------------------------- English-only engine (#442)
+
+
+#: 60 words of what an English engine makes of Ukrainian audio: plenty, none English.
+GIBBERISH = "Ale nastaw czas, poisate diplomno robotu na devenosto storino. " * 7
+
+
+def english(outcome: TranscriptResult | BaseException | None = None) -> EnglishEngine:
+    spoken = tuple(Segment(float(i), float(i + 1), "that is the end of it " * 2) for i in range(5))
+    fake = FakeTranscriber(outcome if outcome is not None else result(spoken))
+    return EnglishEngine(fake, "cohere-transcribe-2.0-nano", "q8_0")
+
+
+def used(engine: EnglishEngine) -> list[dict[str, Any]]:
+    assert isinstance(engine.transcriber, FakeTranscriber)
+    return engine.transcriber.calls
+
+
+def saved_meta(rig: Rig) -> dict[str, Any]:
+    rows = rig.rows("SELECT source, engine_meta FROM transcripts")
+    assert [row[0] for row in rows] == ["whisper"]
+    meta: dict[str, Any] = rows[0][1]
+    return meta
+
+
+@pytest.mark.parametrize("language", ["en", "en-US", "EN_gb"])
+def test_an_english_video_uses_the_english_engine_only(
+    conn: psycopg.Connection[Any], head_dsn: str, tmp_path: Path, language: str
+) -> None:
+    engine = english()
+    rig = Rig(conn, head_dsn, tmp_path, english_engine=engine)
+
+    rig.run(payload={"language": language})
+
+    assert [call["language"] for call in used(engine)] == ["en"]
+    assert rig.transcriber.calls == []
+    assert "fallback_from" not in saved_meta(rig)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {"language": "uk"}, {"language": "ru"}, {"language": "enm"}, {"language": 3},
+     {"language": "en", "force_whisper": True}],
+)
+def test_other_unknown_or_forced_videos_use_whisper(
+    conn: psycopg.Connection[Any], head_dsn: str, tmp_path: Path, payload: dict[str, Any]
+) -> None:
+    engine = english()
+    rig = Rig(conn, head_dsn, tmp_path, english_engine=engine)
+
+    rig.run(payload=payload)
+
+    assert used(engine) == []
+    assert len(rig.transcriber.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [
+        (ToolFailureError("boom"), "ToolFailureError"),
+        (ResourceError("oom"), "ResourceError"),
+        (TransientNetworkError("offline"), "TransientNetworkError"),
+        (result(()), "empty"),
+        (result((Segment(0.0, 1.0, "only a few words"),)), "too_little_text"),
+        (result((Segment(0.0, 60.0, GIBBERISH),)), "not_english"),
+    ],
+)
+def test_a_failing_or_implausible_english_engine_falls_back_to_whisper(
+    conn: psycopg.Connection[Any],
+    head_dsn: str,
+    tmp_path: Path,
+    outcome: TranscriptResult | BaseException,
+    reason: str,
+) -> None:
+    rig = Rig(conn, head_dsn, tmp_path, english_engine=english(outcome))
+
+    rig.run(payload={"language": "en"})
+
+    assert [call["language"] for call in rig.transcriber.calls] == ["en"]
+    meta = saved_meta(rig)
+    assert meta["fallback_from"] == "cohere-transcribe-2.0-nano"
+    assert meta["fallback_reason"] == reason
+
+
+def test_too_few_words_to_judge_the_language_are_accepted(
+    conn: psycopg.Connection[Any], head_dsn: str, tmp_path: Path
+) -> None:
+    # A short jingle or a name list may hold no common English word at all.
+    spoken = (Segment(0.0, 20.0, "Python Rust Haskell " * 8),)
+    engine = english(result(spoken))
+    rig = Rig(conn, head_dsn, tmp_path, english_engine=engine, audio=FakeAudio(duration=40.0))
+
+    rig.run(payload={"language": "en"})
+
+    assert rig.transcriber.calls == []
+
+
+def test_a_fallback_reports_whisper_progress_and_estimate_from_the_start(
+    make_rig: Callable[..., Rig],
+) -> None:
+    # The English engine reaches the end of the audio before its output is rejected.
+    engine = english(result(()))
+    assert isinstance(engine.transcriber, FakeTranscriber)
+    engine.transcriber.progress = (60.0, 120.0)
+    stored: list[Any] = []
+    rig = make_rig(
+        transcriber=FakeTranscriber(progress=(24.0, 60.0)),
+        audio=FakeAudio(duration=120.0),
+        english_engine=engine,
+        WHISPER_MODEL="tiny",
+        WHISPER_COMPUTE="int8",
+    )
+    rig.transcriber.on_call = lambda _audio: stored.append(_stored_progress(rig))
+    _add_rtf_history(rig, 0.5)
+
+    rig.run(payload={"language": "en"})
+
+    lines = [r for r in rig.logs.records("info") if r.get("event") == "transcribe progress"]
+    assert [r["done_sec"] for r in lines] == [60.0, 120.0, 24.0, 60.0]
+    assert stored[0]["done_sec"] == 0.0  # not the 120 s the English engine reached
+    assert stored[0]["estimated_sec"] == 60.0  # Whisper's history, not the English engine's
+
+
+def test_a_cancelled_english_transcription_does_not_fall_back(
+    conn: psycopg.Connection[Any], head_dsn: str, tmp_path: Path
+) -> None:
+    rig = Rig(conn, head_dsn, tmp_path, english_engine=english(Cancelled()))
+
+    with pytest.raises(Cancelled):
+        rig.run(payload={"language": "en"})
+
+    assert rig.transcriber.calls == []
+    assert rig.count("transcripts") == 0

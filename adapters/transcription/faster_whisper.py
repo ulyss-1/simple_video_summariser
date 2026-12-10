@@ -196,6 +196,9 @@ def whisper_language(code: str | None) -> str | None:
 class FasterWhisperTranscriber:
     """``Transcriber`` backed by faster-whisper on CPU (architecture.md 3, 7.2)."""
 
+    #: Which transcriber the child process builds (#442).
+    _engine = "faster-whisper"
+
     def __init__(
         self,
         model: str | None = None,
@@ -266,6 +269,7 @@ class FasterWhisperTranscriber:
             raise BugError("a faster-whisper child is already running in this process")
         try:
             request = {
+                "engine": self._engine,
                 "model": self._model_name,
                 "compute_type": self._compute_type,
                 "threads": self._threads,

@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     WHISPER_MODEL: str = "large-v3"
     WHISPER_COMPUTE: str = "int8"
     WHISPER_THREADS: NonNegativeInt = 0  # 0 = auto
+    # Engine for videos positively known to be English (#442). Any other or
+    # unknown language, and every failure of this engine, uses Whisper.
+    STT_ENGINE_EN: Literal["whisper", "cohere-nano", "cohere-2b"] = "whisper"
     # Explicit override, not for production (#416): when on, YouTube captions are
     # ignored and every video goes to Whisper. Ingest logs one startup WARNING.
     PREFER_WHISPER: bool = False

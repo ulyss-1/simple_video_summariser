@@ -937,3 +937,19 @@ def test_build_worker_records_the_outcome_of_each_job_through_run_max_iterations
     assert queues.claimed_by == ["transcriber:h:1", "transcriber:h:1"]
     assert queues.outcomes == ["done", "done"]
     pool.close_all()
+
+
+def test_there_is_no_english_engine_by_default() -> None:
+    assert main_module.english_engine(make_settings()) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "model"),
+    [("cohere-nano", "cohere-transcribe-2.0-nano"), ("cohere-2b", "cohere-transcribe-2.0")],
+)
+def test_the_english_engine_follows_the_setting(name: str, model: str) -> None:
+    engine = main_module.english_engine(make_settings(STT_ENGINE_EN=name))
+
+    assert engine is not None
+    assert (engine.model, engine.compute_type) == (model, "q8_0")
+    assert isinstance(engine.transcriber, LazyTranscriber)

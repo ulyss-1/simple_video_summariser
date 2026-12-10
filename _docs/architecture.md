@@ -1132,6 +1132,18 @@ Recording measured RTF in `engine_meta` turns §11's one-off benchmark into
 continuous data — the D3 revisit trigger ("backlog grows monotonically")
 becomes a query rather than a guess.
 
+**English-only engine (#442).** `STT_ENGINE_EN=cohere-nano` or `cohere-2b` sends a
+video to Cohere Transcribe 2 (GGUF `q8_0`, CrispASR on CPU, `adapters/transcription/cohere.py`)
+only when the job payload's `language` is `en` or `en-*`. No language, any other language
+(the model knows 14, not Ukrainian or Russian) and an on-demand re-transcription (#415)
+use Whisper. If the engine raises, returns nothing, returns under 20 words per audio
+minute (clips over 60 s) or returns text in which common English words are under 8 percent
+(30 words or more; Ukrainian audio mistagged `en` comes out as full-length gibberish, with
+about 1 percent), Whisper runs in the same job and `engine_meta` records
+`fallback_from` and `fallback_reason`. The audio is cut at quiet points into 20-30 s windows.
+`transcripts.source` stays `whisper` (it means "speech-to-text"); `engine_meta.engine` and
+`.model` say which engine ran. The default is `whisper`.
+
 ### 7.3 Chunking — who and when
 
 **The transcriber writes chunks at transcript-save time**, not the analyzer.
@@ -1524,6 +1536,7 @@ than reading `os.environ` directly.
 | `WHISPER_MODEL` | `large-v3` | transcriber |
 | `WHISPER_COMPUTE` | `int8` | transcriber |
 | `WHISPER_THREADS` | `0` (auto) | transcriber |
+| `STT_ENGINE_EN` | `whisper` | transcriber: speech-to-text engine for videos known to be English, `whisper` / `cohere-nano` / `cohere-2b` (section 7.2, #442) |
 | `PREFER_WHISPER` | `0` | transcriber: explicit override, `1` ignores YouTube captions and sends every video to Whisper (startup WARNING; not for production, #416) |
 | `AUTO_CAPTION_FALLBACK` | `1` | transcriber, planner: auto-generated English captions are allowed when there is no manual track (#416) |
 | `CAPTIONS_CHECK_TIMEOUT_SEC` | `30` (5..120) | transcriber: hard wall-clock cap on the caption download step of ingest; a 429, an error or no answer within it sends the video to Whisper at once (#416) |
@@ -2212,6 +2225,7 @@ services:
       # Moves together with TRANSCRIBER_CPUS below: threads above the CPU
       # quota only oversubscribe it. 3 threads for the default 3.0 CPUs.
       WHISPER_THREADS: ${WHISPER_THREADS:-3}
+      STT_ENGINE_EN: ${STT_ENGINE_EN:-whisper}
       PREFER_WHISPER: ${PREFER_WHISPER:-0}
       AUTO_CAPTION_FALLBACK: ${AUTO_CAPTION_FALLBACK:-1}
       CAPTIONS_CHECK_TIMEOUT_SEC: ${CAPTIONS_CHECK_TIMEOUT_SEC:-30}
