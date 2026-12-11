@@ -292,6 +292,76 @@ a:focus {
   padding: 0;
 }
 
+/* ---- Channels page (#447) ----
+ * Built from .page, .card, .row, .btn, .badge, .alert and .muted. A row is a
+ * card: the logo on the left, the text and the actions to its right. */
+
+.channels__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-md);
+  margin: var(--space-lg) 0 var(--space-sm);
+}
+
+.channels__head > h1 {
+  margin: 0;
+  min-width: 0;
+}
+
+.channels__status {
+  margin: 0;
+}
+
+/* Empty, the live region stays in the tree but takes no room (the .page gap is cancelled). */
+.channels__status:empty {
+  margin-top: calc(var(--space-md) * -1);
+}
+
+.channel-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.channel-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.channel-row__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.channel-row__body > p {
+  margin: 0;
+}
+
+.channel-logo {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.channel-logo--empty {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-sizing: border-box;
+}
+
 /* ---- Form controls ---- */
 
 .field {

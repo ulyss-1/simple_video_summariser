@@ -30,6 +30,7 @@ describe('route table', () => {
     ['/search', 'Search'],
     ['/ops', 'Ops'],
     ['/deleted', 'Recently deleted'],
+    ['/channels', 'Channels'],
     ['/channels/add', 'Add channel'],
     [`/channels/UC${'a'.repeat(22)}/catalog`, 'Channel catalog'],
     ['/channels/not-a-channel/catalog', 'Channel not found'],
@@ -44,6 +45,7 @@ describe('route table', () => {
     [`/videos/${ID}/transcript/`, `/videos/${ID}/transcript`],
     [`/videos/${ID}/compare/`, `/videos/${ID}/compare`],
     ['/ops/', '/ops'],
+    ['/channels/', '/channels'],
     ['/channels/add/', '/channels/add'],
     [`/channels/UC${'a'.repeat(22)}/catalog/`, `/channels/UC${'a'.repeat(22)}/catalog`],
   ])('trailing slash %s renders the same view as %s', (withSlash, without) => {

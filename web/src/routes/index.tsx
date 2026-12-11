@@ -2,6 +2,7 @@ import type { RouteObject } from 'react-router'
 import { PlayerProvider } from '../components/PlayerContext'
 import { AddChannel } from './AddChannel'
 import { ChannelCatalog } from './ChannelCatalog'
+import { Channels } from './Channels'
 import { Compare } from './Compare'
 import { ImportPlaylist } from './ImportPlaylist'
 import { Library } from './Library'
@@ -49,6 +50,7 @@ export const routes: RouteObject[] = [
           </PlayerProvider>
         ),
       },
+      { path: 'channels', element: <Channels /> },
       { path: 'channels/add', element: <AddChannel /> },
       { path: 'channels/:channelId/catalog', element: <ChannelCatalog /> },
       { path: 'playlists/import', element: <ImportPlaylist /> },

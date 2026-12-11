@@ -17,6 +17,9 @@ export function Shell() {
           <NavLink to="/search" viewTransition className="shell-nav__link">
             Search
           </NavLink>
+          <NavLink to="/channels" end viewTransition className="shell-nav__link">
+            Channels
+          </NavLink>
           <NavLink to="/channels/add" viewTransition className="shell-nav__link">
             Add channel
           </NavLink>
