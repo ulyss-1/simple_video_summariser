@@ -61,11 +61,11 @@ test("ticks two channels and a status, reloads, and sorts by Title with the keyb
   await filter.focus();
   await page.keyboard.press("Enter");
   await expect(filter).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("checkbox", { name: "Channel 02" }).focus();
+  await page.getByRole("checkbox", { name: "Channel 02", exact: true }).focus();
   await page.keyboard.press("Space");
-  await page.getByRole("checkbox", { name: "Channel 05" }).focus();
+  await page.getByRole("checkbox", { name: "Channel 05", exact: true }).focus();
   await page.keyboard.press("Space");
-  await page.getByRole("checkbox", { name: "Failed" }).focus();
+  await page.getByRole("checkbox", { name: "Failed", exact: true }).focus();
   await page.keyboard.press("Space");
 
   await expect(page.getByRole("button", { name: "Filter (3)" })).toBeVisible();
@@ -83,12 +83,12 @@ test("ticks two channels and a status, reloads, and sorts by Title with the keyb
   await expect(page.getByRole("button", { name: "Filter (3)" })).toBeVisible();
   await page.getByRole("button", { name: "Filter (3)" }).click();
   await expect(
-    page.getByRole("checkbox", { name: "Channel 02" }),
+    page.getByRole("checkbox", { name: "Channel 02", exact: true }),
   ).toBeChecked();
   await expect(
-    page.getByRole("checkbox", { name: "Channel 05" }),
+    page.getByRole("checkbox", { name: "Channel 05", exact: true }),
   ).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: "Failed" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Failed", exact: true })).toBeChecked();
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Sort by Title ascending" }).focus();
