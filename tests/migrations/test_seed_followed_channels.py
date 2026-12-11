@@ -245,7 +245,7 @@ def test_seeded_channels_are_polled_like_followed_ones(
 def test_read_side_shows_seeded_channels(
     postgres_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    command.upgrade(_config_for(postgres_dsn, monkeypatch), "0026")
+    command.upgrade(_config_for(postgres_dsn, monkeypatch), "head")
     with TestClient(create_app()) as client:
         listing = client.get("/channels")
         detail = client.get(f"/channels/{IDS[0]}")

@@ -12,6 +12,7 @@ from typing import Any
 import psycopg
 import pytest
 from psycopg.pq import TransactionStatus
+from structlog.testing import capture_logs
 
 from common.models import ChannelInfo, ChannelLogo
 from services.planner.channel_info import run_channel_info
@@ -183,18 +184,19 @@ def test_a_channel_that_always_fails_is_tried_once_per_max_age_not_once_per_tick
 
 
 def test_a_failure_is_isolated_and_logged_with_the_class_only(
-    db: psycopg.Connection[Any], capsys: pytest.CaptureFixture[str]
+    db: psycopg.Connection[Any],
 ) -> None:
     source = FakeSource({B: RuntimeError("secret upstream text")})
 
-    assert _run(db, source) == 3
+    with capture_logs() as logs:
+        assert _run(db, source) == 3
 
     assert _row(db, A) == ("image/jpeg", 10, NOW, NOW)
     assert _row(db, B) == (None, None, None, NOW)
     assert _row(db, C) == ("image/jpeg", 10, NOW, NOW)
-    out = capsys.readouterr()
-    assert "RuntimeError" in out.out + out.err
-    assert "secret upstream text" not in out.out + out.err
+    failed = [e for e in logs if e["event"] == "channel_info.failed"]
+    assert [(e["channel_id"], e["error_class"]) for e in failed] == [(B, "RuntimeError")]
+    assert "secret upstream text" not in str(logs)
 
 
 def test_system_exit_is_not_swallowed(db: psycopg.Connection[Any]) -> None:

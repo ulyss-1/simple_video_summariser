@@ -55,7 +55,8 @@ def run_channel_info(
         raise RuntimeError("run_channel_info expects a connection with no open transaction")
     started = clock()
     cutoff = now() - timedelta(seconds=max_age_sec)
-    due = list_channels_due_for_info(conn, attempted_before=cutoff, limit=batch_size)
+    with conn.transaction():
+        due = list_channels_due_for_info(conn, attempted_before=cutoff, limit=batch_size)
     attempted = 0
     for channel_id in due:
         if clock() - started >= budget_sec:
