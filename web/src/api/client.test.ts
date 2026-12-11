@@ -97,7 +97,7 @@ describe('URL building', () => {
 describe('query serialisation', () => {
   it('stringifies numbers and booleans and keeps the key order', async () => {
     const calls = stubFetch(() => json({}))
-    await api.get('/videos', { params: { query: { limit: 50, offset: 0, channel: 'UCx' } } })
+    await api.get('/videos', { params: { query: { limit: 50, offset: 0, channel: ['UCx'] } } })
     expect(calls[0]?.url).toBe('/api/videos?limit=50&offset=0&channel=UCx')
   })
 

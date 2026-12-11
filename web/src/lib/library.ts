@@ -15,6 +15,8 @@ export interface SortKey {
 export const PAGE_SIZE = 50
 // #42 rejects an offset above this.
 export const MAX_OFFSET = 1_000_000
+// #452: the most channels that can be ticked at once; GET /videos refuses more.
+export const MAX_CHANNELS = 100
 
 export const STATUSES: readonly VideoStatus[] = ['done', 'processing', 'failed', 'unavailable', 'idle']
 export const SORTS: readonly VideoSort[] = ['title', 'published', 'status', 'channel']
@@ -118,19 +120,21 @@ export function publishedDate(publishedAt: string | null): string | null {
 // ---- URL state ------------------------------------------------------------
 
 export interface LibraryState {
-  channel: string | null
+  /** Ticked channel IDs, in the order they were ticked. */
+  channels: string[]
   from: string | null
   to: string | null
-  status: VideoStatus | null
+  /** Ticked statuses, in STATUSES order. */
+  statuses: VideoStatus[]
   sorts: SortKey[]
   page: number
 }
 
 export const EMPTY_STATE: LibraryState = {
-  channel: null,
+  channels: [],
   from: null,
   to: null,
-  status: null,
+  statuses: [],
   sorts: [{ sort: 'published', order: 'desc' }],
   page: 1,
 }
@@ -165,7 +169,10 @@ function isPage(s: string): boolean {
 }
 
 /** Validate every known parameter; unknown ones are ignored, never forwarded. */
-export function parseLibraryParams(params: URLSearchParams): ParsedParams {
+export function parseLibraryParams(
+  params: URLSearchParams,
+  maxChannels: number = MAX_CHANNELS,
+): ParsedParams {
   const state: LibraryState = { ...EMPTY_STATE }
   const invalid: LibraryKey[] = []
 
@@ -180,11 +187,22 @@ export function parseLibraryParams(params: URLSearchParams): ParsedParams {
     return v
   }
 
-  state.channel = read('channel', (v) => CHANNEL_ID.test(v))
+  // A repeated key: any malformed or duplicated value, or too many, drops the whole key.
+  const readAll = (key: 'channel' | 'status', ok: (v: string) => boolean, max: number): string[] => {
+    const all = params.getAll(key)
+    if (all.length === 0) return []
+    if (all.length > max || new Set(all).size !== all.length || !all.every(ok)) {
+      invalid.push(key)
+      return []
+    }
+    return all
+  }
+
+  state.channels = readAll('channel', (v) => CHANNEL_ID.test(v), maxChannels)
   state.from = read('from', isValidDate)
   state.to = read('to', isValidDate)
-  const status = read('status', isStatus)
-  state.status = status === null ? null : (status as VideoStatus)
+  const statuses = readAll('status', isStatus, STATUSES.length)
+  state.statuses = STATUSES.filter((s) => statuses.includes(s))
   const sorts = params.getAll('sort')
   const orders = params.getAll('order')
   const sortInvalid =
@@ -214,10 +232,10 @@ export function parseLibraryParams(params: URLSearchParams): ParsedParams {
 /** The URL form of a state: unset values and page 1 are omitted. */
 export function toSearchParams(state: LibraryState): URLSearchParams {
   const p = new URLSearchParams()
-  if (state.channel !== null) p.set('channel', state.channel)
+  for (const channel of state.channels) p.append('channel', channel)
   if (state.from !== null) p.set('from', state.from)
   if (state.to !== null) p.set('to', state.to)
-  if (state.status !== null) p.set('status', state.status)
+  for (const status of STATUSES) if (state.statuses.includes(status)) p.append('status', status)
   if (!isDefaultSort(state.sorts)) {
     for (const pair of state.sorts) {
       p.append('sort', pair.sort)
@@ -233,7 +251,48 @@ function isDefaultSort(sorts: readonly SortKey[]): boolean {
 }
 
 export function hasFilters(state: LibraryState): boolean {
-  return state.channel !== null || state.from !== null || state.to !== null || state.status !== null
+  return state.channels.length > 0 || state.from !== null || state.to !== null || state.statuses.length > 0
+}
+
+/** The "Filter (N)" number: ticked channel boxes plus ticked status boxes; dates are not counted. */
+export function tickedCount(state: Pick<LibraryState, 'channels' | 'statuses'>): number {
+  return state.channels.length + state.statuses.length
+}
+
+/** Tick or untick one channel; ticking appends. At the cap a new tick is refused (unchanged list). */
+export function toggleChannel(
+  channels: readonly string[],
+  channel: string,
+  maxChannels: number = MAX_CHANNELS,
+): string[] {
+  if (channels.includes(channel)) return channels.filter((c) => c !== channel)
+  return channels.length >= maxChannels ? [...channels] : [...channels, channel]
+}
+
+/** Tick or untick one status; the result is in STATUSES order. */
+export function toggleStatus(statuses: readonly VideoStatus[], status: VideoStatus): VideoStatus[] {
+  const next = statuses.includes(status) ? statuses.filter((s) => s !== status) : [...statuses, status]
+  return STATUSES.filter((s) => next.includes(s))
+}
+
+export function atChannelCap(channels: readonly string[], maxChannels: number = MAX_CHANNELS): boolean {
+  return channels.length >= maxChannels
+}
+
+/** What a column default is: Published newest first, the text columns A to Z. */
+export function defaultOrder(sort: VideoSort): SortOrder {
+  return sort === 'published' ? 'desc' : 'asc'
+}
+
+/**
+ * A header press (#452). A column that is not the primary key replaces the whole
+ * list with itself in its default order; the primary key flips its direction and
+ * keeps the other keys the Sort order panel added.
+ */
+export function pressHeader(sorts: readonly SortKey[], sort: VideoSort): SortKey[] {
+  const [first, ...rest] = sorts
+  if (first === undefined || first.sort !== sort) return [{ sort, order: defaultOrder(sort) }]
+  return [{ sort, order: first.order === 'asc' ? 'desc' : 'asc' }, ...rest]
 }
 
 /** True when both bounds are set and From is after To. */
@@ -246,8 +305,8 @@ export function videosQuery(
   state: LibraryState,
 ): NonNullable<operations['get_videos_videos_get']['parameters']['query']> {
   const q: NonNullable<operations['get_videos_videos_get']['parameters']['query']> = {}
-  if (state.channel !== null) q.channel = state.channel
-  if (state.status !== null) q.status = state.status
+  if (state.channels.length > 0) q.channel = [...state.channels]
+  if (state.statuses.length > 0) q.status = [...state.statuses]
   if (state.from !== null) q.published_after = state.from
   if (state.to !== null) {
     // The UI's "To" is inclusive; #42's published_before is exclusive.

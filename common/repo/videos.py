@@ -31,13 +31,14 @@ _SORT_ORDERS = {
     ("channel", "desc"): 'lower(channel_title) COLLATE "C" DESC NULLS LAST',
     ("published", "asc"): "published_at ASC NULLS LAST",
     ("published", "desc"): "published_at DESC NULLS LAST",
+    # Alphabetical by the filter label: Analysed, Failed, Not processed, Processing, Unavailable
     ("status", "asc"): (
-        "CASE status WHEN 'idle' THEN 0 WHEN 'processing' THEN 1 WHEN 'done' THEN 2 "
-        "WHEN 'unavailable' THEN 3 WHEN 'failed' THEN 4 END ASC"
+        "CASE status WHEN 'done' THEN 0 WHEN 'failed' THEN 1 WHEN 'idle' THEN 2 "
+        "WHEN 'processing' THEN 3 WHEN 'unavailable' THEN 4 END ASC"
     ),
     ("status", "desc"): (
-        "CASE status WHEN 'idle' THEN 0 WHEN 'processing' THEN 1 WHEN 'done' THEN 2 "
-        "WHEN 'unavailable' THEN 3 WHEN 'failed' THEN 4 END DESC"
+        "CASE status WHEN 'done' THEN 0 WHEN 'failed' THEN 1 WHEN 'idle' THEN 2 "
+        "WHEN 'processing' THEN 3 WHEN 'unavailable' THEN 4 END DESC"
     ),
 }
 
@@ -530,8 +531,8 @@ def library_statuses(
 def list_videos(
     conn: psycopg.Connection[Any],
     *,
-    channel_id: str | None = None,
-    status: str | None = None,
+    channel_ids: Sequence[str] | None = None,
+    statuses: Sequence[str] | None = None,
     published_after: datetime | None = None,
     published_before: datetime | None = None,
     sort: str = "published",
@@ -545,7 +546,7 @@ def list_videos(
 ) -> VideoPage:
     """One page of the library plus the total match count (#42).
 
-    Filters combine with AND; any date filter excludes videos with no
+    Filters combine with AND (values of one field with OR); any date filter excludes videos with no
     ``published_at``. ``published_after`` is inclusive, ``published_before``
     exclusive. Sort keys and directions must be validated values selected by
     the API. One statement, however large ``limit`` is.
@@ -560,8 +561,8 @@ def list_videos(
         f"""
         WITH m AS (
             SELECT * FROM ({_VIDEO_READ}) r
-            WHERE (%(channel)s::text IS NULL OR channel_id = %(channel)s)
-              AND (%(status)s::text IS NULL OR status = %(status)s)
+            WHERE (%(channels)s::text[] IS NULL OR channel_id = ANY(%(channels)s))
+              AND (%(statuses)s::text[] IS NULL OR status = ANY(%(statuses)s))
               AND (%(after)s::timestamptz IS NULL OR published_at >= %(after)s)
               AND (%(before)s::timestamptz IS NULL OR published_at < %(before)s)
         )
@@ -574,8 +575,8 @@ def list_videos(
         ) p ON true
         """,
         {
-            "channel": channel_id,
-            "status": status,
+            "channels": list(channel_ids) if channel_ids else None,
+            "statuses": list(statuses) if statuses else None,
             "after": published_after,
             "before": published_before,
             "offset": offset,

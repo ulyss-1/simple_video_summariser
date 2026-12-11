@@ -278,6 +278,53 @@ a:focus {
   gap: var(--space-sm) var(--space-md);
 }
 
+/* ---- Library filter panel (#452): an inline disclosure under the toolbar ---- */
+
+.filter-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-md) var(--space-lg);
+}
+
+.filter-panel[hidden] {
+  display: none;
+}
+
+.filter-group {
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.filter-group legend {
+  padding: 0;
+  margin-bottom: var(--space-sm);
+  font-weight: 600;
+}
+
+.filter-options {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Thirty channels scroll inside the panel instead of pushing the table down. */
+.filter-options--scroll {
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.filter-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: var(--touch-target);
+  overflow-wrap: anywhere;
+}
+
 /* ---- Card ---- */
 
 .card {

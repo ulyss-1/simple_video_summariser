@@ -208,6 +208,8 @@ class RenderQuery(BaseModel):
     analysis_id: QueryId | None = None
 
 
+VideoStatus = Literal["done", "processing", "unavailable", "failed", "idle"]
+MAX_CHANNEL_FILTER = 100  # distinct ``channel`` values on GET /videos (#452); read at request time
 VideoSort = Literal["title", "published", "status", "channel"]
 SortOrder = Literal["asc", "desc"]
 
@@ -215,8 +217,13 @@ SortOrder = Literal["asc", "desc"]
 class VideoListQuery(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    channel: ChannelId | None = None
-    status: Literal["done", "processing", "unavailable", "failed", "idle"] | None = None
+    channel: list[ChannelId] | None = Field(
+        None,
+        description="Repeated; OR-ed. Unique canonical channel IDs, at most MAX_CHANNEL_FILTER.",
+    )
+    status: list[VideoStatus] | None = Field(
+        None, description="Repeated; OR-ed. Unique values."
+    )
     published_after: QueryDatetime | None = None
     published_before: QueryDatetime | None = None
     sort: list[VideoSort] | None = Field(
@@ -238,7 +245,7 @@ class VideoListQuery(BaseModel):
         if not isinstance(value, dict):
             return value
         result = dict(value)
-        for key in ("sort", "order"):
+        for key in ("sort", "order", "channel", "status"):
             item = result.get(key)
             if item is not None and not isinstance(item, list):
                 result[key] = [item]
@@ -249,6 +256,11 @@ class VideoListQuery(BaseModel):
         after, before = self.published_after, self.published_before
         if after is not None and before is not None and after > before:
             raise ValueError("published_after must not be later than published_before")
+        for values in (self.channel, self.status):
+            if values is not None and len(set(values)) != len(values):
+                raise ValueError("filter values must be unique")
+        if self.channel is not None and len(self.channel) > MAX_CHANNEL_FILTER:
+            raise ValueError(f"at most {MAX_CHANNEL_FILTER} channel values")
         sorts = self.sort or []
         orders = self.order or []
         if (len(sorts) > 1 or len(orders) > 1) and len(sorts) != len(orders):
@@ -331,7 +343,7 @@ def _gate(model: type[BaseModel]) -> Callable[[Request], None]:
         try:
             raw: dict[str, Any] = dict(request.query_params)
             if model is VideoListQuery:
-                for key in ("sort", "order"):
+                for key in ("sort", "order", "channel", "status"):
                     values = request.query_params.getlist(key)
                     if values:
                         raw[key] = values
@@ -394,8 +406,8 @@ def get_videos(
     prefer_model, prefer_prompt_version = _display_preference()
     page = list_videos(
         conn,
-        channel_id=params.channel,
-        status=params.status,
+        channel_ids=params.channel,
+        statuses=params.status,
         published_after=params.published_after,
         published_before=params.published_before,
         sorts=params.sort_sequence,

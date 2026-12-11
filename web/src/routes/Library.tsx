@@ -4,19 +4,18 @@ import { AddVideoForm } from '../components/AddVideoForm'
 import { AddVideosForm } from '../components/AddVideosForm'
 import { BackfillChannelForm } from '../components/BackfillChannelForm'
 import { bulkDeleteErrorMessage, useBulkDeleteVideos } from '../hooks/useBulkDeleteVideos'
-import { useChannels } from '../hooks/useChannels'
+import { LibraryFilters } from '../components/LibraryFilters'
 import { ApiError, useVideos } from '../hooks/useVideos'
 import {
+  defaultOrder,
   hasFilters,
   isReversedRange,
-  isValidDate,
   MAX_OFFSET,
   PAGE_SIZE,
   parseLibraryParams,
+  pressHeader,
   publishedDate,
-  statusFilterLabel,
   statusLabel,
-  STATUSES,
   toSearchParams,
   type LibraryState,
   type SortKey,
@@ -63,7 +62,6 @@ export function Library() {
 
   const reversed = isReversedRange(state)
   const q = useVideos(state, !reversed)
-  const channels = useChannels()
 
   // Bulk-delete selection (#234): route-local, never in the URL. A change of
   // page, filter or sort drops it (reset while rendering, so no stale frame),
@@ -148,11 +146,7 @@ export function Library() {
     setParams(toSearchParams({ ...state, page: 1, ...patch }))
   }
 
-  const sortBy = (sort: VideoSort) => {
-    const index = state.sorts.findIndex((pair) => pair.sort === sort)
-    if (index < 0) go({ sorts: [...state.sorts, { sort, order: defaultOrder(sort) }] })
-    else go({ sorts: state.sorts.map((pair, i) => (i === index ? { ...pair, order: opposite(pair.order) } : pair)) })
-  }
+  const sortBy = (sort: VideoSort) => go({ sorts: pressHeader(state.sorts, sort) })
 
   const moveSort = (index: number, delta: -1 | 1) => {
     const sorts = [...state.sorts]
@@ -174,14 +168,10 @@ export function Library() {
   const hasNext =
     data !== undefined && offset + data.items.length < data.total && state.page * PAGE_SIZE <= MAX_OFFSET
 
-  const channelTitle =
-    state.channel === null
-      ? null
-      : (data?.items.find((v) => v.channel_id === state.channel && v.channel_title !== null)
-          ?.channel_title ?? null)
-
-  const channelItems = channels.data?.items ?? []
-  const selectedListed = channelItems.some((c) => c.channel_id === state.channel)
+  const seenTitles = new Map<string, string>()
+  for (const v of data?.items ?? []) {
+    if (v.channel_id !== null && v.channel_title !== null) seenTitles.set(v.channel_id, v.channel_title)
+  }
 
   return (
     <section className="page">
@@ -195,69 +185,14 @@ export function Library() {
       </p>
       <BackfillChannelForm />
 
-      <form className="card filters" onSubmit={(e) => e.preventDefault()}>
-        <label className="field">
-          From{' '}
-          <input
-            className="input"
-            type="date"
-            value={state.from ?? ''}
-            onChange={(e) => onDate('from', e.target.value)}
-          />
-        </label>
-        <label className="field">
-          To{' '}
-          <input
-            className="input"
-            type="date"
-            value={state.to ?? ''}
-            onChange={(e) => onDate('to', e.target.value)}
-          />
-        </label>
-        <label className="field">
-          Status{' '}
-          <select
-            className="input"
-            value={state.status ?? ''}
-            onChange={(e) => go({ status: (e.target.value || null) as VideoStatus | null })}
-          >
-            <option value="">Any</option>
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {statusFilterLabel(s)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          Channel{' '}
-          <select
-            className="input"
-            value={state.channel ?? ''}
-            disabled={channels.isPending}
-            onChange={(e) => go({ channel: e.target.value || null })}
-          >
-            <option value="">All channels</option>
-            {state.channel !== null && !selectedListed && (
-              <option value={state.channel}>{channelTitle ?? state.channel}</option>
-            )}
-            {channelItems.map((c) => (
-              <option key={c.channel_id} value={c.channel_id}>
-                {c.title ?? c.channel_id}
-              </option>
-            ))}
-          </select>
-        </label>
-        {hasFilters(state) && (
-          <button
-            className="btn"
-            type="button"
-            onClick={() => setParams(toSearchParams({ ...state, channel: null, from: null, to: null, status: null, page: 1 }))}
-          >
-            Clear all filters
-          </button>
-        )}
-      </form>
+      <LibraryFilters
+        state={state}
+        seenTitles={seenTitles}
+        onChange={go}
+        onClearAll={() =>
+          setParams(toSearchParams({ ...state, channels: [], from: null, to: null, statuses: [], page: 1 }))
+        }
+      />
 
       <div className="card" role="group" aria-label="Sort order">
         <strong>Sort order</strong>
@@ -310,16 +245,6 @@ export function Library() {
         <p className="alert alert--danger" role="alert">
           'From' is after 'To'
         </p>
-      )}
-
-      {state.channel !== null && (
-        <div className="row" role="group" aria-label="Active filters">
-          Channel: <strong>{channelTitle ?? state.channel}</strong>{' '}
-          <button className="btn" type="button" onClick={() => go({ channel: null })}>
-            Clear
-          </button>{' '}
-          <Link to={`/channels/${state.channel}/catalog`}>Manage channel</Link>
-        </div>
       )}
 
       {q.isError ? (
@@ -458,7 +383,7 @@ export function Library() {
                         </td>
                         <td>
                           {id !== null ? (
-                            <button className="btn" type="button" onClick={() => go({ channel: id })}>
+                            <button className="btn" type="button" onClick={() => go({ channels: [id] })}>
                               {v.channel_title ?? id}
                             </button>
                           ) : (
@@ -514,11 +439,6 @@ export function Library() {
       )}
     </section>
   )
-
-  function onDate(key: 'from' | 'to', value: string) {
-    if (value === '') go({ [key]: null })
-    else if (isValidDate(value)) go({ [key]: value })
-  }
 }
 
 interface SortHeaderProps {
@@ -531,17 +451,18 @@ interface SortHeaderProps {
 function SortHeader({ label, sort, state, onSort }: SortHeaderProps) {
   const index = state.sorts.findIndex((pair) => pair.sort === sort)
   const pair = index < 0 ? null : state.sorts[index] as SortKey
-  const action = pair === null ? defaultOrder(sort) : opposite(pair.order)
+  // What a press gives: the primary key flips, any other column starts at its default.
+  const action = index === 0 && pair !== null ? opposite(pair.order) : defaultOrder(sort)
   return (
     <th scope="col" aria-sort={index === 0 && pair !== null ? direction(pair.order) : undefined}>
       <button
         className="btn"
         type="button"
         onClick={() => onSort(sort)}
-        aria-label={pair === null ? `Append ${label} ${direction(action)}` : `Toggle ${label} to ${direction(action)}`}
+        aria-label={`Sort by ${label} ${direction(action)}`}
       >
         {label}
-        {pair !== null ? ` ${index + 1} ${direction(pair.order)}` : ''}
+        {pair !== null ? `${index > 0 ? ` ${index + 1}` : ''} ${pair.order === 'asc' ? '↑' : '↓'}` : ''}
       </button>
     </th>
   )
@@ -553,10 +474,6 @@ function sortLabel(sort: VideoSort): string {
 
 function isDefaultSort(sorts: readonly SortKey[]): boolean {
   return sorts.length === 1 && sorts[0]?.sort === 'published' && sorts[0].order === 'desc'
-}
-
-function defaultOrder(sort: VideoSort): SortOrder {
-  return sort === 'published' ? 'desc' : 'asc'
 }
 
 function opposite(order: SortOrder): SortOrder {

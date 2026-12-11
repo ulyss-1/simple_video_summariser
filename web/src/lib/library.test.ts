@@ -5,7 +5,13 @@ import {
   buildVideosQuery,
   isValidDate,
   PAGE_SIZE,
+  atChannelCap,
+  hasFilters,
   parseLibraryParams,
+  pressHeader,
+  tickedCount,
+  toggleChannel,
+  toggleStatus,
   publishedDate,
   statusLabel,
   toSearchParams,
@@ -138,10 +144,10 @@ describe('parseLibraryParams', () => {
   it('accepts a full valid set with ordered multi-sort pairs', () => {
     const r = parse(`channel=${UC}&from=2026-01-02&to=2026-03-04&status=failed&sort=title&order=asc&sort=status&order=desc&page=3`)
     expect(r.state).toEqual({
-      channel: UC,
+      channels: [UC],
       from: '2026-01-02',
       to: '2026-03-04',
-      status: 'failed',
+      statuses: ['failed'],
       sorts: [
         { sort: 'title', order: 'asc' },
         { sort: 'status', order: 'desc' },
@@ -152,16 +158,16 @@ describe('parseLibraryParams', () => {
   })
   it('defaults when empty', () => {
     expect(parse('').state).toEqual({
-      channel: null,
+      channels: [],
       from: null,
       to: null,
-      status: null,
+      statuses: [],
       sorts: [{ sort: 'published', order: 'desc' }],
       page: 1,
     })
   })
   it.each(['done', 'processing', 'failed', 'unavailable', 'idle'])('accepts status %s', (s) => {
-    expect(parse(`status=${s}`).state.status).toBe(s)
+    expect(parse(`status=${s}`).state.statuses).toEqual([s])
   })
   it.each([
     ['sort=title', [{ sort: 'title', order: 'desc' }]],
@@ -194,7 +200,7 @@ describe('parseLibraryParams', () => {
     'X' + UC, '<img src=x>' + UC, ' ' + UC, '\n' + UC,
   ])('drops channel %j', (c) => {
     const r = parse(`channel=${encodeURIComponent(c)}`)
-    expect(r.state.channel).toBeNull()
+    expect(r.state.channels).toEqual([])
     expect(r.invalid).toEqual(['channel'])
   })
 
@@ -209,7 +215,7 @@ describe('parseLibraryParams', () => {
     'drops status %j',
     (s) => {
       const r = parse(`status=${encodeURIComponent(s)}`)
-      expect(r.state.status).toBeNull()
+      expect(r.state.statuses).toEqual([])
       expect(r.invalid).toEqual(['status'])
     },
   )
@@ -237,10 +243,10 @@ describe('parseLibraryParams', () => {
   it('ignores unknown parameters without reporting them', () => {
     const r = parse('q=MARKER&before=MARKER&limit=1000&offset=5')
     expect(r.state).toEqual({
-      channel: null,
+      channels: [],
       from: null,
       to: null,
-      status: null,
+      statuses: [],
       sorts: [{ sort: 'published', order: 'desc' }],
       page: 1,
     })
@@ -250,10 +256,10 @@ describe('parseLibraryParams', () => {
 
 describe('buildVideosQuery', () => {
   const base: LibraryState = {
-    channel: null,
+    channels: [],
     from: null,
     to: null,
-    status: null,
+    statuses: [],
     sorts: [{ sort: 'published', order: 'desc' }],
     page: 1,
   }
@@ -292,7 +298,7 @@ describe('buildVideosQuery', () => {
     expect(q({ to: '9999-12-31' }).has('published_before')).toBe(false)
   })
   it('sends channel and status, and combines all filters', () => {
-    const p = q({ channel: UC, status: 'idle', from: '2026-01-01', to: '2026-01-02', page: 2 })
+    const p = q({ channels: [UC], statuses: ['idle'], from: '2026-01-01', to: '2026-01-02', page: 2 })
     expect(Object.fromEntries(p)).toEqual({
       channel: UC,
       status: 'idle',
@@ -308,20 +314,20 @@ describe('toSearchParams', () => {
   it('omits unset values, page 1, and the default sort pair', () => {
     expect(
       toSearchParams({
-        channel: null,
+        channels: [],
         from: null,
         to: null,
-        status: null,
+        statuses: [],
         sorts: [{ sort: 'published', order: 'desc' }],
         page: 1,
       }).toString(),
     ).toBe('')
     expect(
       toSearchParams({
-        channel: UC,
+        channels: [UC],
         from: '2026-01-01',
         to: '2026-02-02',
-        status: 'done',
+        statuses: ['done'],
         sorts: [
           { sort: 'channel', order: 'asc' },
           { sort: 'status', order: 'desc' },
@@ -329,5 +335,93 @@ describe('toSearchParams', () => {
         page: 4,
       }).toString(),
     ).toBe(`channel=${UC}&from=2026-01-01&to=2026-02-02&status=done&sort=channel&order=asc&sort=status&order=desc&page=4`)
+  })
+})
+
+const UC2 = 'UC' + 'b'.repeat(22)
+const UC3 = 'UC' + 'c'.repeat(22)
+
+describe('repeated channel and status (#452)', () => {
+  const base: LibraryState = {
+    channels: [],
+    from: null,
+    to: null,
+    statuses: [],
+    sorts: [{ sort: 'published', order: 'desc' }],
+    page: 1,
+  }
+  const q = (s: Partial<LibraryState>) => buildVideosQuery({ ...base, ...s })
+  it('parses repeated values in URL order for channels, panel order for statuses', () => {
+    const r = parse(`channel=${UC2}&channel=${UC}&status=idle&status=done&page=2`)
+    expect(r.state.channels).toEqual([UC2, UC])
+    expect(r.state.statuses).toEqual(['done', 'idle'])
+    expect(r.invalid).toEqual([])
+    expect(toSearchParams(r.state).toString()).toBe(`channel=${UC2}&channel=${UC}&status=done&status=idle&page=2`)
+  })
+  it('a single value round-trips unchanged', () => {
+    for (const q of [`channel=${UC}`, 'status=done', 'page=2&status=failed']) {
+      const r = parse(q)
+      expect(r.invalid).toEqual([])
+      expect([...toSearchParams(r.state)].sort()).toEqual([...new URLSearchParams(q)].sort())
+    }
+  })
+  it.each([
+    [`channel=${UC}&channel=${UC}`, 'channel'],
+    [`channel=${UC}&channel=MARKER`, 'channel'],
+    [`channel=${UC}&channel=`, 'channel'],
+    ['status=done&status=done', 'status'],
+    ['status=done&status=MARKER', 'status'],
+  ])('drops the whole key for %s', (query, key) => {
+    const r = parse(`${query}&page=2`)
+    expect(r.invalid).toEqual([key])
+    expect(r.state.channels).toEqual([])
+    expect(r.state.statuses).toEqual([])
+    expect(r.state.page).toBe(2)
+  })
+  it('drops channel values over the (injected) cap', () => {
+    const q = `channel=${UC}&channel=${UC2}&channel=${UC3}`
+    expect(parseLibraryParams(new URLSearchParams(q), 2).invalid).toEqual(['channel'])
+    expect(parseLibraryParams(new URLSearchParams(q), 3).state.channels).toEqual([UC, UC2, UC3])
+  })
+  it('sends repeated channel and status in the request', () => {
+    const p = q({ channels: [UC, UC2], statuses: ['done', 'failed'] })
+    expect(p.getAll('channel')).toEqual([UC, UC2])
+    expect(p.getAll('status')).toEqual(['done', 'failed'])
+  })
+  it('counts ticked boxes and hasFilters sees them', () => {
+    expect(tickedCount({ channels: [UC, UC2], statuses: ['done'] })).toBe(3)
+    expect(hasFilters({ ...base, statuses: ['idle'] })).toBe(true)
+    expect(hasFilters({ ...base, channels: [UC] })).toBe(true)
+  })
+  it('toggles channels (append, remove, cap) and statuses (panel order)', () => {
+    expect(toggleChannel([UC], UC2)).toEqual([UC, UC2])
+    expect(toggleChannel([UC, UC2], UC)).toEqual([UC2])
+    expect(toggleChannel([UC, UC2], UC3, 2)).toEqual([UC, UC2])
+    expect(atChannelCap([UC, UC2], 2)).toBe(true)
+    expect(atChannelCap([UC], 2)).toBe(false)
+    expect(toggleStatus(['idle'], 'done')).toEqual(['done', 'idle'])
+    expect(toggleStatus(['done', 'idle'], 'done')).toEqual(['idle'])
+  })
+})
+
+describe('pressHeader (#452)', () => {
+  const published = [{ sort: 'published', order: 'desc' }] as const
+  it('replaces the list with a non-primary column in its default order', () => {
+    expect(pressHeader(published, 'title')).toEqual([{ sort: 'title', order: 'asc' }])
+    expect(pressHeader([{ sort: 'title', order: 'asc' }], 'channel')).toEqual([{ sort: 'channel', order: 'asc' }])
+    expect(pressHeader([{ sort: 'title', order: 'asc' }], 'published')).toEqual([{ sort: 'published', order: 'desc' }])
+    expect(pressHeader([{ sort: 'title', order: 'asc' }], 'status')).toEqual([{ sort: 'status', order: 'asc' }])
+  })
+  it('flips the primary key and keeps the other keys', () => {
+    expect(pressHeader(published, 'published')).toEqual([{ sort: 'published', order: 'asc' }])
+    expect(pressHeader([{ sort: 'title', order: 'asc' }], 'title')).toEqual([{ sort: 'title', order: 'desc' }])
+    expect(
+      pressHeader([{ sort: 'title', order: 'asc' }, { sort: 'status', order: 'desc' }], 'title'),
+    ).toEqual([{ sort: 'title', order: 'desc' }, { sort: 'status', order: 'desc' }])
+  })
+  it('a non-primary key that is in the list is replaced, not flipped', () => {
+    expect(
+      pressHeader([{ sort: 'title', order: 'asc' }, { sort: 'status', order: 'desc' }], 'status'),
+    ).toEqual([{ sort: 'status', order: 'asc' }])
   })
 })

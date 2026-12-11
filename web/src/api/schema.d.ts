@@ -2798,8 +2798,10 @@ export interface operations {
     get_videos_videos_get: {
         parameters: {
             query?: {
-                channel?: string | null;
-                status?: ("done" | "processing" | "unavailable" | "failed" | "idle") | null;
+                /** @description Repeated; OR-ed. Unique canonical channel IDs, at most MAX_CHANNEL_FILTER. */
+                channel?: string[] | null;
+                /** @description Repeated; OR-ed. Unique values. */
+                status?: ("done" | "processing" | "unavailable" | "failed" | "idle")[] | null;
                 published_after?: string | null;
                 published_before?: string | null;
                 /** @description Repeated in precedence order; unique keys. Omitted alone defaults to published. */

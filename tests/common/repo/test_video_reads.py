@@ -291,14 +291,14 @@ def test_two_key_sort_walks_filtered_pages_with_case_null_and_secondary_status(
         for offset in (0, 2)
         for video in list_videos(
             conn,
-            channel_id=included,
+            channel_ids=[included],
             sorts=(("title", "asc"), ("status", "desc")),
             offset=offset,
             limit=2,
         ).items
     ]
 
-    assert walked == ["ms_done0001", "ms_idle0001", "ms_fail0001", "ms_null0001"]
+    assert walked == ["ms_idle0001", "ms_done0001", "ms_fail0001", "ms_null0001"]
     assert len(walked) == len(set(walked))
 
 
@@ -368,7 +368,7 @@ def test_published_ties_keep_discovered_desc_then_id_asc_in_both_directions(
     assert [v.video_id for v in list_videos(conn, sort="published", order="asc").items] == expected
 
 
-def test_status_sort_uses_pipeline_rank_and_done_reanalysis_stays_done(
+def test_status_sort_is_alphabetical_by_filter_label_and_done_reanalysis_stays_done(
     conn: psycopg.Connection[Any],
 ) -> None:
     seed.video(conn, "rank_idle01")
@@ -381,10 +381,17 @@ def test_status_sort_uses_pipeline_rank_and_done_reanalysis_stays_done(
     seed.video(conn, "rank_unav01", unavailable="removed")
     seed.video(conn, "rank_fail01")
     seed.job(conn, "rank_fail01", "ingest", "dead", created=1)
-    ascending = ["rank_idle01", "rank_proc01", "rank_done01", "rank_unav01", "rank_fail01"]
+    seed.video(conn, "rank_canc01")
+    seed.job(conn, "rank_canc01", "ingest", "dead", created=1, error_class="CANCELLED")
+    # Analysed, Failed, Not processed (idle and cancelled tie: video_id), Processing, Unavailable
+    ascending = [
+        "rank_done01", "rank_fail01", "rank_canc01", "rank_idle01", "rank_proc01", "rank_unav01",
+    ]
 
     assert [v.video_id for v in list_videos(conn, sort="status", order="asc").items] == ascending
-    assert [v.video_id for v in list_videos(conn, sort="status", order="desc").items] == ascending[::-1]
+    assert [v.video_id for v in list_videos(conn, sort="status", order="desc").items] == [
+        "rank_unav01", "rank_proc01", "rank_canc01", "rank_idle01", "rank_fail01", "rank_done01",
+    ]  # ties keep video_id ASC
 
 
 def test_each_sort_walks_filtered_pages_once(conn: psycopg.Connection[Any]) -> None:
@@ -404,7 +411,7 @@ def test_each_sort_walks_filtered_pages_once(conn: psycopg.Connection[Any]) -> N
                 video.video_id
                 for offset in (0, 2)
                 for video in list_videos(
-                    conn, channel_id=CH, sort=sort, order=order, offset=offset, limit=2
+                    conn, channel_ids=[CH], sort=sort, order=order, offset=offset, limit=2
                 ).items
             ]
             assert walked == ["walk0000001", "walk0000002", "walk0000003"]
@@ -426,8 +433,8 @@ def test_filters_combine_with_and(conn: psycopg.Connection[Any]) -> None:
 
     page = list_videos(
         conn,
-        channel_id=CH,
-        status="processing",
+        channel_ids=[CH],
+        statuses=["processing"],
         published_after=datetime(2026, 9, 1, tzinfo=UTC),
         published_before=datetime(2026, 9, 2, tzinfo=UTC),
     )
@@ -469,7 +476,7 @@ def test_an_empty_database_and_an_unknown_channel_return_nothing(
     assert list_videos(conn).items == ()
     assert list_videos(conn).total == 0
     seed.video(conn, "x0000000001")
-    assert list_videos(conn, channel_id="UC" + "z" * 22).total == 0
+    assert list_videos(conn, channel_ids=["UC" + "z" * 22]).total == 0
 
 
 def test_a_page_uses_a_fixed_number_of_statements(conn: psycopg.Connection[Any]) -> None:
@@ -520,7 +527,7 @@ def test_a_cancelled_job_is_idle_not_failed_and_never_the_last_failure(
     seed.job(conn, "cn_fail00001", "transcribe", "dead", created=2, error_class="CANCELLED")
 
     statuses = {v.video_id: v.status for v in list_videos(conn, limit=200).items}
-    failed = {v.video_id for v in list_videos(conn, status="failed", limit=200).items}
+    failed = {v.video_id for v in list_videos(conn, statuses=["failed"], limit=200).items}
 
     assert statuses["cn_idle00001"] == "idle"
     assert statuses["cn_done00001"] == "done"
@@ -583,3 +590,40 @@ def test_two_jobs_created_at_the_same_instant_use_the_higher_id_for_last_cancell
 
     assert detail is not None
     assert detail.last_cancelled is None
+
+
+def test_repeated_channel_and_status_filters_or_within_and_between(
+    conn: psycopg.Connection[Any],
+) -> None:
+    chans = ["UC" + c * 22 for c in "abc"]
+    for chan in chans:
+        seed.channel(conn, chan, chan[2])
+    # a: done, failed; b: done, idle; c: processing, failed
+    seed.video(conn, "f_a_done001", channel_id=chans[0])
+    seed.analysis(conn, "f_a_done001", seed.transcript(conn, "f_a_done001"), created=1)
+    seed.video(conn, "f_a_fail001", channel_id=chans[0])
+    seed.job(conn, "f_a_fail001", "ingest", "dead", created=1)
+    seed.video(conn, "f_b_done001", channel_id=chans[1])
+    seed.analysis(conn, "f_b_done001", seed.transcript(conn, "f_b_done001"), created=1)
+    seed.video(conn, "f_b_idle001", channel_id=chans[1])
+    seed.video(conn, "f_c_proc001", channel_id=chans[2])
+    seed.job(conn, "f_c_proc001", "ingest", "pending", created=1)
+    seed.video(conn, "f_c_fail001", channel_id=chans[2])
+    seed.job(conn, "f_c_fail001", "ingest", "dead", created=1)
+
+    def ids(**kw: Any) -> set[str]:
+        return {v.video_id for v in list_videos(conn, limit=200, **kw).items}
+
+    assert ids(channel_ids=chans[:2]) == {
+        "f_a_done001", "f_a_fail001", "f_b_done001", "f_b_idle001",
+    }
+    assert ids(statuses=["done", "failed"]) == {
+        "f_a_done001", "f_a_fail001", "f_b_done001", "f_c_fail001",
+    }
+    assert ids(channel_ids=[chans[0], chans[2]], statuses=["failed", "idle"]) == {
+        "f_a_fail001", "f_c_fail001",
+    }
+    assert ids(channel_ids=[chans[1]]) == {"f_b_done001", "f_b_idle001"}
+    assert len(ids(channel_ids=[], statuses=None)) == 6
+    page = list_videos(conn, channel_ids=chans[:2], statuses=["done", "idle"], limit=1, offset=2)
+    assert page.total == 3 and len(page.items) == 1

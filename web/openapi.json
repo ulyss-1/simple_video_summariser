@@ -4857,41 +4857,51 @@
         "operationId": "get_videos_videos_get",
         "parameters": [
           {
+            "description": "Repeated; OR-ed. Unique canonical channel IDs, at most MAX_CHANNEL_FILTER.",
             "in": "query",
             "name": "channel",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Repeated; OR-ed. Unique canonical channel IDs, at most MAX_CHANNEL_FILTER.",
               "title": "Channel"
             }
           },
           {
+            "description": "Repeated; OR-ed. Unique values.",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "done",
-                    "processing",
-                    "unavailable",
-                    "failed",
-                    "idle"
-                  ],
-                  "type": "string"
+                  "items": {
+                    "enum": [
+                      "done",
+                      "processing",
+                      "unavailable",
+                      "failed",
+                      "idle"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Repeated; OR-ed. Unique values.",
               "title": "Status"
             }
           },

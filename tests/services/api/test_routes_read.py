@@ -197,6 +197,34 @@ def test_invalid_multi_sort_is_422_before_the_database(api: TestClient, query: s
     _assert_422_without_echo(api.get(f"/videos?{query}"))
 
 
+_CH_A = "UC" + "a" * 22
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        f"channel={_CH_A}&channel=",
+        "channel=",
+        f"channel={_CH_A}&channel={_CH_A}",
+        f"channel={_CH_A}&channel=UC{MARKER}",
+        "status=done&status=" + MARKER,
+        "status=done&status=done",
+        "status=",
+        f"status=done&status=failed&status=done&channel={_CH_A}",
+    ],
+)
+def test_bad_repeated_filters_are_422_before_the_database(api: TestClient, query: str) -> None:
+    _assert_422_without_echo(api.get(f"/videos?{query}"))
+
+
+def test_channel_filter_cap_is_read_at_request_time(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes_read, "MAX_CHANNEL_FILTER", 2)
+    three = "&".join(f"channel=UC{c * 22}" for c in "abc")
+    _assert_422_without_echo(api.get(f"/videos?{three}"))
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
