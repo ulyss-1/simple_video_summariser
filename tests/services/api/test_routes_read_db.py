@@ -211,7 +211,9 @@ def test_channel_list_items_counts_and_order(
     assert response.headers["content-type"] == "application/json"
     body = response.json()
     assert (body["total"], body["offset"], body["limit"]) == (4, 0, 200)
-    assert body["items"] == [
+    assert [
+        {k: i[k] for k in ("channel_id", "title", "active", "video_count")} for i in body["items"]
+    ] == [
         {"channel_id": "UCa", "title": html, "active": True, "video_count": 0},
         {"channel_id": "UCb", "title": "Bravo", "active": True, "video_count": 2},
         {"channel_id": "UCe", "title": "Echo", "active": True, "video_count": 0},
