@@ -167,6 +167,9 @@ class Settings(BaseSettings):
     # every CATALOG_ENRICH_INTERVAL_SEC seconds (#242).
     CATALOG_ENRICH_INTERVAL_SEC: PositiveInt = 30
     CATALOG_ENRICH_BATCH_SIZE: PositiveInt = 10
+    # How often the planner's `channel_info` task fills and refreshes channel logos
+    # and YouTube video counts; each channel is retried at most once a day (#446).
+    CHANNEL_INFO_INTERVAL_SEC: PositiveInt = 300
     # How long ingest keeps rescheduling a premiere or live stream that never
     # becomes available, counted from discovery (#65); then it dead-letters.
     UPCOMING_MAX_WAIT_DAYS: PositiveInt = 14
