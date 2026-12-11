@@ -565,7 +565,7 @@ def test_list_channels_runs_two_statements_however_many_channels_are_on_the_page
 ) -> None:
     statements: list[str] = []
 
-    class Counting(psycopg.Cursor):  # type: ignore[type-arg]
+    class Counting(psycopg.Cursor):
         def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
             statements.append(str(query))
             return super().execute(query, *args, **kwargs)

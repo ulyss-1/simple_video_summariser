@@ -82,7 +82,7 @@ def test_the_adapter_satisfies_the_port() -> None:
         {"thumbnails": [{"id": "banner_uncropped", "url": f"{AVATAR}=s0"}]},  # no avatar entry
         {"thumbnails": [{"id": "avatar_uncropped"}]},  # no url
         {"thumbnails": [{"id": "avatar_uncropped", "url": 5}]},  # non-string
-        {"thumbnails": [{"id": "avatar_uncropped", "url": f"http://x.test/a=s0"}]},  # not https
+        {"thumbnails": [{"id": "avatar_uncropped", "url": "http://x.test/a=s0"}]},  # not https
         {"thumbnails": [{"id": "avatar_uncropped", "url": f"{AVATAR}"}]},  # no =s<digits>
         {"thumbnails": [{"id": "avatar_uncropped", "url": f"{AVATAR}=s0-rj"}]},  # not trailing
         {"thumbnails": ["junk", None, 3]},

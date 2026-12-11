@@ -564,7 +564,7 @@ def record_channel_info(
         sets += ["youtube_video_count = %(count)s", "youtube_checked_at = %(now)s"]
         params["count"] = video_count
     cur = conn.execute(
-        f"UPDATE channels SET {', '.join(sets)} WHERE channel_id = %(channel_id)s",  # noqa: S608
+        f"UPDATE channels SET {', '.join(sets)} WHERE channel_id = %(channel_id)s",
         params,
     )
     return cur.rowcount == 1

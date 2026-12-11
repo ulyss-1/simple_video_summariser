@@ -34,7 +34,7 @@ Opener = Callable[..., Any]
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> urllib.request.Request | None:
         return None  # the 3xx then surfaces as an HTTPError and is refused
 
 

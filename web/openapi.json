@@ -1499,9 +1499,22 @@
             "title": "Active",
             "type": "boolean"
           },
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
           "channel_id": {
             "title": "Channel Id",
             "type": "string"
+          },
+          "decoded_count": {
+            "title": "Decoded Count",
+            "type": "integer"
+          },
+          "has_logo": {
+            "title": "Has Logo",
+            "type": "boolean"
           },
           "title": {
             "anyOf": [
@@ -1517,13 +1530,41 @@
           "video_count": {
             "title": "Video Count",
             "type": "integer"
+          },
+          "youtube_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Youtube Checked At"
+          },
+          "youtube_video_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Youtube Video Count"
           }
         },
         "required": [
           "channel_id",
           "title",
           "active",
-          "video_count"
+          "video_count",
+          "added_at",
+          "decoded_count",
+          "youtube_video_count",
+          "youtube_checked_at",
+          "has_logo"
         ],
         "title": "ChannelItem",
         "type": "object"
@@ -4249,6 +4290,44 @@
           }
         },
         "summary": "Post Catalog Metadata Retry"
+      }
+    },
+    "/channels/{channel_id}/logo": {
+      "get": {
+        "description": "The channel's saved logo, served from our own origin (#446). Never a redirect.",
+        "operationId": "get_channel_logo_image_channels__channel_id__logo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
+            },
+            "description": "The stored logo bytes."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Channel Logo Image"
       }
     },
     "/channels/{channel_id}/unfollow": {

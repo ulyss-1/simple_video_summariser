@@ -32,6 +32,7 @@ TASK_NAMES = [
     "reconcile_channels",
     "channel_backfill",
     "catalog_enrichment",
+    "channel_info",
     "dead_letter_alerts",
 ]
 
@@ -66,6 +67,7 @@ def test_reap_uses_its_own_interval_and_the_others_use_the_poll_interval() -> No
         "reconcile_channels": 21600,
         "channel_backfill": 60,
         "catalog_enrichment": 30,
+        "channel_info": 300,
         "dead_letter_alerts": 7,
     }
 
@@ -83,6 +85,7 @@ def test_default_intervals_are_one_minute_and_one_hour() -> None:
         "reconcile_channels": 21600,
         "channel_backfill": 60,
         "catalog_enrichment": 30,
+        "channel_info": 300,
         "dead_letter_alerts": 60,
     }
 

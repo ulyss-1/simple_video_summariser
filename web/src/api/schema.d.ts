@@ -271,6 +271,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/channels/{channel_id}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Channel Logo Image
+         * @description The channel's saved logo, served from our own origin (#446). Never a redirect.
+         */
+        get: operations["get_channel_logo_image_channels__channel_id__logo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/channels/{channel_id}/unfollow": {
         parameters: {
             query?: never;
@@ -1286,12 +1306,25 @@ export interface components {
         ChannelItem: {
             /** Active */
             active: boolean;
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
             /** Channel Id */
             channel_id: string;
+            /** Decoded Count */
+            decoded_count: number;
+            /** Has Logo */
+            has_logo: boolean;
             /** Title */
             title: string | null;
             /** Video Count */
             video_count: number;
+            /** Youtube Checked At */
+            youtube_checked_at: string | null;
+            /** Youtube Video Count */
+            youtube_video_count: number | null;
         };
         /** ChannelList */
         ChannelList: {
@@ -2371,6 +2404,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_channel_logo_image_channels__channel_id__logo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored logo bytes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                    "image/png": unknown;
+                    "image/webp": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
