@@ -126,7 +126,7 @@ describe('selection', () => {
   it('drops the selection when a sort changes', async () => {
     await mount()
     await user().click(box('Title 1'))
-    await user().click(screen.getByRole('button', { name: /Append Title/ }))
+    await user().click(screen.getByRole('button', { name: /Sort by Title/ }))
     await settle()
     expect(live().textContent).toBe('No videos selected')
     expect((box('Title 1') as HTMLInputElement).checked).toBe(false)

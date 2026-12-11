@@ -107,6 +107,10 @@ beforeEach(() => {
   vi.useFakeTimers()
 })
 
+function openFilter() {
+  fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+}
+
 const search = (r: { state: { location: { search: string } } }) => r.state.location.search
 const last = () => requests[requests.length - 1] as URL
 
@@ -281,7 +285,10 @@ describe('request construction', () => {
     })
     expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-09-01')
     expect((screen.getByLabelText('To') as HTMLInputElement).value).toBe('2026-09-01')
-    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('failed')
+    openFilter()
+    expect((screen.getByRole('checkbox', { name: 'Failed' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'Analysed' }) as HTMLInputElement).checked).toBe(false)
+    expect(screen.getByRole('button', { name: 'Filter (2)' })).toBeTruthy()
   })
 
   it('To on the year boundary sends the first day of the next year', async () => {
@@ -301,8 +308,9 @@ describe('request construction', () => {
       list(1, [vid(1, { title: q.get('status') === 'idle' ? 'Idle one' : 'Any one' })]),
     )
     const router = await mount()
+    openFilter()
     await act(async () => {
-      await user().selectOptions(screen.getByLabelText('Status'), 'idle')
+      await user().click(screen.getByRole('checkbox', { name: 'Not processed' }))
     })
     await settle()
     expect(screen.getByRole('link', { name: 'Idle one' })).toBeTruthy()
@@ -325,15 +333,15 @@ describe('sorting', () => {
       ['Select', null],
       ['Title', null],
       ['Channel', null],
-      ['Published 1 descending', 'descending'],
+      ['Published ↓', 'descending'],
       ['Status', null],
       ['Transcript', null],
     ])
     for (const name of [
-      'Append Title ascending',
-      'Append Channel ascending',
-      'Toggle Published to ascending',
-      'Append Status ascending',
+      'Sort by Title ascending',
+      'Sort by Channel ascending',
+      'Sort by Published ascending',
+      'Sort by Status ascending',
     ]) {
       expect(screen.getByRole('button', { name }).classList.contains('btn')).toBe(true)
     }
@@ -343,29 +351,52 @@ describe('sorting', () => {
     ['Title', 'title', 'asc'],
     ['Channel', 'channel', 'asc'],
     ['Status', 'status', 'asc'],
-  ])('selects %s with its default direction, preserving filters and resetting page', async (label, sort, order) => {
+  ])('selects %s alone with its default direction, preserving filters and resetting page', async (label, sort, order) => {
     stubFetch(serverWith(120))
     const router = await mount('/?status=idle&page=2')
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: `Append ${label} ascending` }))
+      fireEvent.click(screen.getByRole('button', { name: `Sort by ${label} ascending` }))
     })
     await settle()
-    expect(search(router)).toBe(`?status=idle&sort=published&order=desc&sort=${sort}&order=${order}`)
-    expect(last().searchParams.getAll('sort')).toEqual(['published', sort])
-    expect(last().searchParams.getAll('order')).toEqual(['desc', order])
+    expect(search(router)).toBe(`?status=idle&sort=${sort}&order=${order}`)
+    expect(last().searchParams.getAll('sort')).toEqual([sort])
+    expect(last().searchParams.getAll('order')).toEqual([order])
+    expect(last().searchParams.getAll('status')).toEqual(['idle'])
     expect(last().searchParams.get('offset')).toBe('0')
   })
 
-  it('restores a deep link, toggles, resets a new column to its default, and follows Back and Forward', async () => {
+  it('Published from the default flips to ascending; Title twice gives asc then desc; Channel then drops Title', async () => {
+    stubFetch(serverWith(2))
+    const router = await mount()
+    const press = async (name: string) => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name }))
+      })
+      await settle()
+    }
+    await press('Sort by Published ascending')
+    expect(search(router)).toBe('?sort=published&order=asc')
+    await press('Sort by Title ascending')
+    expect(search(router)).toBe('?sort=title&order=asc')
+    expect(screen.getByRole('columnheader', { name: 'Title ↑' }).getAttribute('aria-sort')).toBe('ascending')
+    await press('Sort by Title descending')
+    expect(search(router)).toBe('?sort=title&order=desc')
+    expect(last().search).toBe('?sort=title&order=desc&limit=50&offset=0')
+    await press('Sort by Channel ascending')
+    expect(search(router)).toBe('?sort=channel&order=asc')
+    const sortOrder = screen.getByRole('group', { name: 'Sort order' })
+    expect(sortOrder.textContent).toContain('1 Channel ascending')
+    expect(sortOrder.textContent).not.toContain('Title')
+  })
+
+  it('restores a deep link, flips it, resets, and follows Back and Forward', async () => {
     stubFetch(serverWith(2))
     const router = await mount('/?sort=title&order=asc')
     expect(last().search).toBe('?sort=title&order=asc&limit=50&offset=0')
-    expect(screen.getByRole('columnheader', { name: 'Title 1 ascending' }).getAttribute('aria-sort')).toBe(
-      'ascending',
-    )
+    expect(screen.getByRole('columnheader', { name: 'Title ↑' }).getAttribute('aria-sort')).toBe('ascending')
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Toggle Title to descending' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Sort by Title descending' }))
     })
     await settle()
     expect(search(router)).toBe('?sort=title&order=desc')
@@ -376,68 +407,53 @@ describe('sorting', () => {
     await settle()
     expect(search(router)).toBe('')
     expect(last().search).toBe('?limit=50&offset=0')
-    expect(screen.getByRole('columnheader', { name: 'Published 1 descending' }).getAttribute('aria-sort')).toBe(
-      'descending',
-    )
+    expect(screen.getByRole('columnheader', { name: 'Published ↓' }).getAttribute('aria-sort')).toBe('descending')
 
     await act(async () => {
       await router.navigate(-1)
     })
     await settle()
     expect(search(router)).toBe('?sort=title&order=desc')
-    expect(screen.getByRole('columnheader', { name: 'Title 1 descending' }).getAttribute('aria-sort')).toBe(
-      'descending',
-    )
+    expect(screen.getByRole('columnheader', { name: 'Title ↓' }).getAttribute('aria-sort')).toBe('descending')
 
     await act(async () => {
       await router.navigate(1)
     })
     await settle()
     expect(search(router)).toBe('')
-    expect(screen.getByRole('columnheader', { name: 'Published 1 descending' }).getAttribute('aria-sort')).toBe(
-      'descending',
-    )
   })
 
-  it('appends, toggles, moves, removes, and resets visible sort precedence', async () => {
+  it('shows extra keys with their position, keeps them on a primary flip, and moves, removes and resets them', async () => {
     stubFetch(serverWith(120))
-    const router = await mount('/?sort=channel&order=asc&sort=published&order=desc&page=2')
+    const router = await mount('/?sort=channel&order=asc&sort=published&order=desc&sort=status&order=asc&page=2')
 
     const sortOrder = screen.getByRole('group', { name: 'Sort order' })
     expect(sortOrder.textContent).toContain('1 Channel ascending')
     expect(sortOrder.textContent).toContain('2 Published descending')
-    expect(screen.getByRole('columnheader', { name: 'Channel 1 ascending' }).getAttribute('aria-sort')).toBe('ascending')
-    expect(screen.getByRole('columnheader', { name: 'Published 2 descending' }).getAttribute('aria-sort')).toBeNull()
+    expect(screen.getByRole('columnheader', { name: 'Channel ↑' }).getAttribute('aria-sort')).toBe('ascending')
+    const published = screen.getByRole('columnheader', { name: 'Published 2 ↓' })
+    expect(published.getAttribute('aria-sort')).toBeNull()
+    expect(screen.getByRole('columnheader', { name: 'Status 3 ↑' }).getAttribute('aria-sort')).toBeNull()
+    expect(screen.getByRole('columnheader', { name: 'Title' })).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Move Channel earlier' }) as HTMLButtonElement).disabled).toBe(true)
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Append Status ascending' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Sort by Channel descending' }))
     })
     await settle()
-    expect(search(router)).toBe('?sort=channel&order=asc&sort=published&order=desc&sort=status&order=asc')
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Append Title ascending' }))
-    })
-    await settle()
-    expect(search(router)).toBe(
-      '?sort=channel&order=asc&sort=published&order=desc&sort=status&order=asc&sort=title&order=asc',
-    )
-    expect(screen.queryByRole('button', { name: /^Append / })).toBeNull()
+    expect(search(router)).toBe('?sort=channel&order=desc&sort=published&order=desc&sort=status&order=asc')
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Move Status earlier' }))
     })
     await settle()
-    expect(search(router)).toBe(
-      '?sort=channel&order=asc&sort=status&order=asc&sort=published&order=desc&sort=title&order=asc',
-    )
+    expect(search(router)).toBe('?sort=channel&order=desc&sort=status&order=asc&sort=published&order=desc')
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Remove Channel from sort order' }))
     })
     await settle()
-    expect(search(router)).toBe('?sort=status&order=asc&sort=published&order=desc&sort=title&order=asc')
+    expect(search(router)).toBe('?sort=status&order=asc&sort=published&order=desc')
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Reset sort to Published descending' }))
@@ -473,7 +489,7 @@ describe('rows', () => {
       'Select',
       'Title',
       'Channel',
-      'Published 1 descending',
+      'Published ↓',
       'Status',
       'Transcript',
     ])
@@ -619,13 +635,13 @@ describe('filters', () => {
     expect(last().searchParams.get('offset')).toBe('0')
   })
 
-  it('shows the active channel by title when a row supplies it, else by id; Clear removes it', async () => {
+  it('shows the active channel by title when a row supplies it, else by id; Clear channels removes it', async () => {
     stubFetch(() => list(1, [vid(1)]))
     const router = await mount(`/?channel=${UC}`)
     const filter = screen.getByRole('group', { name: 'Active filters' })
     expect(within(filter).getByText('Chan A')).toBeTruthy()
     await act(async () => {
-      await user().click(within(filter).getByRole('button', { name: 'Clear' }))
+      await user().click(within(filter).getByRole('button', { name: 'Clear channels' }))
     })
     await settle()
     expect(search(router)).toBe('')
@@ -639,25 +655,26 @@ describe('filters', () => {
     expect(within(filter).getByText(UC)).toBeTruthy()
   })
 
-  it('the status select offers Any plus the five human-labelled values', async () => {
+  it('the Status group offers the five human-labelled values in order', async () => {
     stubFetch(serverWith(1))
     await mount()
-    const select = screen.getByLabelText('Status') as HTMLSelectElement
-    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
-      ['', 'Any'],
-      ['done', 'Analysed'],
-      ['processing', 'Processing'],
-      ['failed', 'Failed'],
-      ['unavailable', 'Unavailable on YouTube'],
-      ['idle', 'Not processed'],
+    openFilter()
+    const group = screen.getByRole('group', { name: 'Status' })
+    expect(within(group).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Analysed',
+      'Processing',
+      'Failed',
+      'Unavailable on YouTube',
+      'Not processed',
     ])
   })
 
   it('changing a filter resets to page 1 and pushes history so Back works', async () => {
     stubFetch(serverWith(500))
     const router = await mount('/?page=4')
+    openFilter()
     await act(async () => {
-      await user().selectOptions(screen.getByLabelText('Status'), 'done')
+      await user().click(screen.getByRole('checkbox', { name: 'Analysed' }))
     })
     await settle()
     expect(search(router)).toBe('?status=done')
@@ -667,7 +684,7 @@ describe('filters', () => {
     })
     await settle()
     expect(search(router)).toBe('?page=4')
-    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('')
+    expect((screen.getByRole('checkbox', { name: 'Analysed' }) as HTMLInputElement).checked).toBe(false)
   })
 
   it('sets From and To from the date inputs and combines them with AND', async () => {
@@ -747,108 +764,207 @@ function channelsOf(...items: ReturnType<typeof chan>[]) {
   return () => json({ items, total: items.length, offset: 0, limit: 200 })
 }
 
-const optionNames = () =>
-  within(screen.getByLabelText('Channel')).getAllByRole('option').map((o) => o.textContent)
+const box = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement
 
-describe('channel picker', () => {
-  it('is populated from GET /channels in server order, title falling back to id', async () => {
+describe('filter panel', () => {
+  it('is collapsed by default, a disclosure wired to the panel, with the channels in server order', async () => {
     stubFetch(() => list(0, []))
     channelsResponse = channelsOf(chan(UC2, null), chan(UC, 'Chan A'))
     await mount()
     expect(channelRequests).toHaveLength(1)
-    expect(optionNames()).toEqual(['All channels', UC2, 'Chan A'])
-    expect((screen.getByLabelText('Channel') as HTMLSelectElement).value).toBe('')
+    const button = screen.getByRole('button', { name: 'Filter' })
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('group', { name: 'Filter videos' })).toBeNull()
+    fireEvent.click(button)
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    const panel = screen.getByRole('group', { name: 'Filter videos' })
+    expect(panel.id).toBe(button.getAttribute('aria-controls'))
+    const channels = within(panel).getByRole('group', { name: 'Channels' })
+    expect(within(channels).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([UC2, 'Chan A'])
   })
 
-  it('selecting a channel writes ?channel, resets the page and filters the videos query', async () => {
+  it('ticking sends repeated params in the URL and the request, resets the page, and counts in the button', async () => {
     stubFetch(serverWith(120))
     channelsResponse = channelsOf(chan(UC, 'Chan A'), chan(UC2, 'Chan B'))
     const router = await mount('/?page=2')
+    openFilter()
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Channel'), { target: { value: UC2 } })
+      await user().click(box('Chan B'))
     })
     await settle()
-    expect(search(router)).toBe(`?channel=${UC2}`)
-    expect(last().searchParams.get('channel')).toBe(UC2)
+    await act(async () => {
+      await user().click(box('Chan A'))
+    })
+    await settle()
+    await act(async () => {
+      await user().click(box('Failed'))
+    })
+    await settle()
+    expect(search(router)).toBe(`?channel=${UC2}&channel=${UC}&status=failed`)
+    expect(last().searchParams.getAll('channel')).toEqual([UC2, UC])
+    expect(last().searchParams.getAll('status')).toEqual(['failed'])
     expect(last().searchParams.get('offset')).toBe('0')
-    expect((screen.getByLabelText('Channel') as HTMLSelectElement).value).toBe(UC2)
+    expect(screen.getByRole('button', { name: 'Filter (3)' })).toBeTruthy()
   })
 
-  it('All channels clears the filter; Back and a deep link restore the selection', async () => {
+  it('Back and a deep link restore the ticks', async () => {
     stubFetch(() => list(1, [vid(1)]))
     channelsResponse = channelsOf(chan(UC, 'Chan A'))
-    const router = await mount(`/?channel=${UC}`)
-    const select = () => screen.getByLabelText('Channel') as HTMLSelectElement
-    expect(select().value).toBe(UC)
+    const router = await mount(`/?channel=${UC}&status=idle&status=done`)
+    openFilter()
+    expect(box('Chan A').checked).toBe(true)
+    expect(box('Analysed').checked).toBe(true)
+    expect(box('Not processed').checked).toBe(true)
     await act(async () => {
-      fireEvent.change(select(), { target: { value: '' } })
+      await user().click(box('Chan A'))
     })
     await settle()
-    expect(search(router)).toBe('')
-    expect(last().searchParams.has('channel')).toBe(false)
-    expect(select().value).toBe('')
+    expect(box('Chan A').checked).toBe(false)
     await act(async () => {
       await router.navigate(-1)
     })
     await settle()
-    expect(select().value).toBe(UC)
+    expect(box('Chan A').checked).toBe(true)
   })
 
-  it('stays in sync with row click-to-filter and the chip Clear', async () => {
+  it('shows the newer request rows when the older response resolves last', async () => {
+    const pending: Array<(r: Response) => void> = []
+    stubFetch((q) => {
+      if (q.getAll('status').length === 0) return list(1, [vid(1, { title: 'Old rows' })])
+      return new Promise<Response>((resolve) => pending.push(resolve)) as unknown as Response
+    })
+    channelsResponse = channelsOf(chan(UC, 'Chan A'))
+    await mount()
+    openFilter()
+    await act(async () => {
+      await user().click(box('Failed'))
+    })
+    await act(async () => {
+      await user().click(box('Processing'))
+    })
+    await settle()
+    expect(pending).toHaveLength(2)
+    const answer = (title: string) => json(list(1, [vid(2, { title })]))
+    await act(async () => {
+      pending[1]?.(answer('Newer rows'))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      pending[0]?.(answer('Older rows'))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getByRole('link', { name: 'Newer rows' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Older rows' })).toBeNull()
+  })
+
+  it('Escape closes the panel and returns focus to the button; focus leaving closes it', async () => {
     stubFetch(() => list(1, [vid(1)]))
     channelsResponse = channelsOf(chan(UC, 'Chan A'))
     await mount()
+    const button = screen.getByRole('button', { name: 'Filter' })
+    fireEvent.click(button)
+    box('Chan A').focus()
+    fireEvent.keyDown(box('Chan A'), { key: 'Escape' })
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(button)
+    fireEvent.click(button)
+    expect(button.getAttribute('aria-expanded')).toBe('true')
     await act(async () => {
-      fireEvent.click(screen.getAllByRole('button', { name: 'Chan A' })[0] as HTMLElement)
+      screen.getByLabelText('From').focus()
     })
-    await settle()
-    const select = screen.getByLabelText('Channel') as HTMLSelectElement
-    expect(select.value).toBe(UC)
-    await act(async () => {
-      fireEvent.click(within(screen.getByRole('group', { name: 'Active filters' })).getByRole('button', { name: 'Clear' }))
-    })
-    await settle()
-    expect(select.value).toBe('')
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(button)
+    fireEvent.pointerDown(document.body)
+    expect(button.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('keeps a selected id that is not in the fetched page as an option', async () => {
+  it('keeps a ticked id that is not in the fetched list at the top, labelled by a row title or the id', async () => {
     stubFetch(() => list(1, [vid(1, { channel_id: UC2, channel_title: 'Other' })]))
-    channelsResponse = channelsOf(chan(UC2, 'Other'))
-    await mount(`/?channel=${UC}`)
-    expect(optionNames()).toEqual(['All channels', UC, 'Other'])
-    expect((screen.getByLabelText('Channel') as HTMLSelectElement).value).toBe(UC)
-    expect(last().searchParams.get('channel')).toBe(UC)
+    channelsResponse = channelsOf(chan(UC, 'Chan A'))
+    await mount(`/?channel=${UC2}`)
+    openFilter()
+    const channels = screen.getByRole('group', { name: 'Channels' })
+    const boxes = within(channels).getAllByRole('checkbox') as HTMLInputElement[]
+    expect(boxes.map((c) => [c.closest('label')?.textContent, c.checked])).toEqual([
+      ['Other', true],
+      ['Chan A', false],
+    ])
+    cleanup()
+    stubFetch(() => list(1, [vid(1)]))
+    channelsResponse = channelsOf(chan(UC, 'Chan A'))
+    await mount(`/?channel=${UC2}`)
+    openFilter()
+    expect(box(UC2).checked).toBe(true)
   })
 
-  it('is disabled while loading and the videos still render', async () => {
+  it('shows Loading channels while pending, and the videos still render', async () => {
     stubFetch(() => list(1, [vid(1)]))
     channelsResponse = () => new Promise<Response>(() => {})
     await mount()
-    expect((screen.getByLabelText('Channel') as HTMLSelectElement).disabled).toBe(true)
+    openFilter()
+    expect(screen.getByText('Loading channels…')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Title 1' })).toBeTruthy()
+    expect(box('Analysed')).toBeTruthy()
   })
 
-  it('an empty list shows only All channels', async () => {
-    stubFetch(() => list(1, [vid(1)]))
-    await mount()
-    expect(optionNames()).toEqual(['All channels'])
-    expect((screen.getByLabelText('Channel') as HTMLSelectElement).disabled).toBe(false)
-  })
-
-  it('a failed or malformed channel list degrades without blanking the Library or leaking text', async () => {
+  it('a failed channel list shows an alert, keeps Status working and leaks nothing', async () => {
     stubFetch(() => list(1, [vid(1)]))
     channelsResponse = () => json({ detail: 'secret server text' }, 500)
     await mount()
-    expect(optionNames()).toEqual(['All channels'])
-    expect(screen.getByRole('link', { name: 'Title 1' })).toBeTruthy()
+    openFilter()
+    expect(within(screen.getByRole('group', { name: 'Channels' })).getByRole('alert').textContent).toBe('Could not load channels')
     expect(screen.queryByText(/secret server text/)).toBeNull()
-    expect(screen.getByLabelText('Status')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Title 1' })).toBeTruthy()
+    expect(box('Failed')).toBeTruthy()
     cleanup()
     stubFetch(() => list(1, [vid(1)]))
     channelsResponse = () => json({ nope: true })
     await mount()
-    expect(optionNames()).toEqual(['All channels'])
-    expect(screen.getByRole('link', { name: 'Title 1' })).toBeTruthy()
+    openFilter()
+    expect(within(screen.getByRole('group', { name: 'Channels' })).getByRole('alert').textContent).toBe('Could not load channels')
+  })
+
+  it('Clear channels and statuses unticks every box and nothing else', async () => {
+    stubFetch(() => list(1, [vid(1)]))
+    channelsResponse = channelsOf(chan(UC, 'Chan A'))
+    const router = await mount(`/?channel=${UC}&status=failed&from=2026-01-01&sort=title&order=asc`)
+    openFilter()
+    await act(async () => {
+      await user().click(screen.getByRole('button', { name: 'Clear channels and statuses' }))
+    })
+    await settle()
+    expect(search(router)).toBe('?from=2026-01-01&sort=title&order=asc')
+    expect(screen.queryByRole('button', { name: 'Clear channels and statuses' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Filter' })).toBeTruthy()
+  })
+
+  it('the closed summary names channels and statuses with their own clear buttons; Manage channel needs exactly one', async () => {
+    stubFetch(() => list(1, [vid(1)]))
+    channelsResponse = channelsOf(chan(UC, 'Chan A'), chan(UC2, 'Chan B'))
+    const router = await mount(`/?channel=${UC}&channel=${UC2}&status=done&status=failed`)
+    const summary = screen.getByRole('group', { name: 'Active filters' })
+    expect(summary.textContent).toContain('Channels: Chan A, Chan B')
+    expect(summary.textContent).toContain('Status: Analysed, Failed')
+    expect(within(summary).queryByRole('link', { name: 'Manage channel' })).toBeNull()
+    await act(async () => {
+      await user().click(within(summary).getByRole('button', { name: 'Clear status' }))
+    })
+    await settle()
+    expect(search(router)).toBe(`?channel=${UC}&channel=${UC2}`)
+    expect(screen.queryByRole('button', { name: 'Clear status' })).toBeNull()
+    openFilter()
+    expect(screen.queryByRole('group', { name: 'Active filters' })).toBeNull()
+  })
+
+  it('the row channel button replaces the whole channel set and keeps the rest', async () => {
+    stubFetch(() => list(1, [vid(1)]))
+    channelsResponse = channelsOf(chan(UC, 'Chan A'), chan(UC2, 'Chan B'))
+    const router = await mount(`/?channel=${UC2}&status=done&sort=title&order=asc&page=2`)
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('table')).getByRole('button', { name: 'Chan A' }))
+    })
+    await settle()
+    expect(search(router)).toBe(`?channel=${UC}&status=done&sort=title&order=asc`)
   })
 })
 
@@ -857,7 +973,7 @@ describe('untrusted URL parameters', () => {
     stubFetch(serverWith(2))
     const m = 'MARKER'
     const router = await mount(
-      `/?channel=${m}&from=${m}&to=${m}&status=${m}&sort=${m}&order=${m}&page=${m}&q=${m}&before=${m}&offset=${m}&limit=${m}`,
+      `/?channel=${m}&channel=${m}&from=${m}&to=${m}&status=${m}&status=${m}&sort=${m}&order=${m}&page=${m}&q=${m}&before=${m}&offset=${m}&limit=${m}`,
     )
     expect(requests).toHaveLength(1)
     expect(last().search).toBe('?limit=50&offset=0')
@@ -1160,7 +1276,7 @@ describe('accessibility', () => {
     await mount()
     expect(screen.getByLabelText('From').tagName).toBe('INPUT')
     expect(screen.getByLabelText('To').tagName).toBe('INPUT')
-    expect(screen.getByLabelText('Status').tagName).toBe('SELECT')
+    expect(screen.getByRole('button', { name: 'Filter' }).getAttribute('aria-controls')).toBeTruthy()
     expect(screen.getByRole('table')).toBeTruthy()
     expect(screen.getAllByRole('columnheader')).toHaveLength(6)
   })

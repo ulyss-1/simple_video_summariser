@@ -381,7 +381,7 @@ describe('the Library link', () => {
     const group = await screen.findByRole('group', { name: 'Active filters' })
     expect(group.querySelector('a')?.getAttribute('href')).toBe(PAGE)
     expect(group.textContent).toContain('Manage channel')
-    expect(group.querySelector('button')?.textContent).toBe('Clear')
+    expect(group.querySelector('button')?.textContent).toBe('Clear channels')
   })
 
   it('has no link without a channel filter', async () => {
