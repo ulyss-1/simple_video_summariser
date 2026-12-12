@@ -190,7 +190,8 @@ In print (`@media print`), links take the text colour and lose their underline.
 **What does not exist:** modals or dialogs, cards, badges or pills, chips,
 icons (no icon set, no SVG, no emoji), spinners or skeletons, toasts,
 tooltips, tabs, accordions (beyond one `aria-expanded` toggle), thumbnails or
-any `<img>`, and an app footer.
+any `<img>` other than the own-origin channel logo of the Channels page (#447, 7.15),
+and an app footer.
 
 ---
 
@@ -209,9 +210,10 @@ any `<img>`, and an app footer.
 
 ### 7.2 Navigation
 
-- Main nav: Library, Search, Add channel, Ops, Recently deleted (#236), then "API health" (a plain `<a>` to
-  `/api/healthz`), separated by spaces. Plain `Link`, not `NavLink`, so no
-  link is marked as the current page (§9).
+- Main nav: Library, Search, Channels (#447), Add channel, Ops, Recently deleted (#236), then "API health" (a plain `<a>` to
+  `/api/healthz`), separated by spaces. Each is a `NavLink` with `end` and `viewTransition`, so
+  on `/channels/add` only "Add channel" is current and on `/channels` only "Channels" is
+  (`aria-current="page"`).
 - Video detail links row: "Open on YouTube · Transcript · Compare analyses ·
   Printable version". Each one after the first appears only when it applies:
   a transcript exists; 2 or more analyses exist; an analysis exists.
@@ -460,6 +462,47 @@ keeps the confirmation open with a `role="alert"` and a fixed text. The Library'
 "Active filters" group shows a "Manage channel" link to the channel's page next to
 Clear.
 
+### 7.15 Channels page (#447)
+
+`/channels` (and `/channels/`) lists every channel in the library, followed or not:
+`<h1>Channels</h1>` with a primary "Add channel" link (`/channels/add`) beside it, then
+`<ul aria-label="Channels">` with one `<li class="card channel-row">` per channel, from
+`useChannels` (first page, nothing paginated; "Showing N of T channels" appears only when
+`total` exceeds the items received). Followed channels come first, then the unfollowed,
+each group in the API's order (title, no title last); there is no sort control (#448).
+Loading is `<p role="status">Loading channels…</p>`; a failure is the 7.5 alert with fixed
+text ("The database is unavailable. Try again shortly." for 503, "Could not load the
+channels." otherwise) and Retry, except for a 4xx. No channels: "No channels yet" and the
+Add channel link, no list.
+
+A row, logo on the left, text and actions to its right (the actions wrap under the text at
+narrow widths):
+
+- **Logo**: `<img src="/api/channels/{id}/logo" alt="" width="48" height="48" loading="lazy">`
+  when `has_logo`; when it is false, or the image fails to load, an empty `aria-hidden`
+  placeholder of the same size (surface fill, border; no icon, emoji or initial);
+- the title in `<strong>` (the channel ID when there is none) and a text `.badge`:
+  "Following" or "Not followed" (told by the text and the left border, never colour alone);
+- a muted line `Added {YYYY-MM-DD} · {N} video(s) in the Library · decoded {N}` (UTC; "Date
+  unknown" when it does not parse; counts through `formatCount`) and a second one
+  `{N} on YouTube, checked {YYYY-MM-DD}` or "not checked yet";
+- actions, each with the title in its accessible name: an "Open" link to the catalog
+  (`aria-label="Open {title}"`), "Unfollow {title}" for a followed channel or "Follow {title}"
+  for an unfollowed one, and "Delete {title}"; all at least 44x44 px.
+
+Unfollow and Delete open the catalog page's inline confirmation (7.7, 7.11, never a modal),
+with the same sentences, produced by one shared module (`lib/channelConfirm.ts`) used by
+both pages; focus goes to the safe button, Escape or the safe button closes it and returns
+focus to the row's opener, and only one confirmation is open on the page at a time. While a
+request runs the confirmation and the row's buttons are `disabled`, a second click sends
+nothing, and a failure keeps the confirmation open with a fixed `role="alert"`. The page's
+polite status line (`aria-live`, `tabIndex={-1}`) takes focus after a success, because the
+row the focus was on has moved: "Channel unfollowed" (plus " · Backfill cancelled"),
+"Channel deleted · N videos removed" (the page does not navigate, unlike the catalog page), or
+"Following {title} from now on". Follow sends `POST /channels` with the channel ID, with no
+confirmation (cheap and reversible); the button reads "Following…" and is `disabled` while it
+runs, and a failure shows the registration error text in the row.
+
 ### 7.12 Library bulk delete (#234)
 
 The Library table has a first column `<th scope="col">Select</th>` with a native
@@ -575,6 +618,10 @@ told apart by colour alone. Light + dark (§11).
   font or CSS CDN (fonts fall under `default-src 'self'` and must be
   self-hosted and bundled); images only from our origin, YouTube thumbnails or
   `data:` URIs; inline `style` attributes are fine.
+- **Channel logo** (#447): the only `<img>` the app has. Its URL is
+  `/api/channels/{id}/logo`, same origin, so `img-src 'self'` already covers it and the
+  CSP is unchanged; it is built only from an ID that passed `parseChannelId`, and nothing
+  is requested from Google or any other origin.
 - **Thumbnails**, if a view wants them: built only from a `video_id` matching
   `^[A-Za-z0-9_-]{11}$`, as `https://i.ytimg.com/vi/<id>/mqdefault.jpg`, with
   `alt=""`, `loading="lazy"` and a fixed size (detail in #120).

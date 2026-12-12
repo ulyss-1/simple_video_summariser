@@ -125,6 +125,7 @@ describe('single-video submission', () => {
           posts.push({ url, init })
           return Promise.resolve(respond())
         }
+        if (url.pathname.endsWith('/channels')) return Promise.resolve(json({ items: [], total: 0, offset: 0, limit: 200 }))
         requests.push(url)
         return Promise.resolve(json(list(1, [vid(1)])))
       }),
@@ -740,7 +741,7 @@ describe('filters', () => {
 })
 
 function chan(id: string, title: string | null) {
-  return { channel_id: id, title, video_count: 1, active: true }
+  return { channel_id: id, title, video_count: 1, active: true, added_at: '2026-09-01T00:00:00Z', decoded_count: 0, has_logo: false, youtube_video_count: null, youtube_checked_at: null }
 }
 
 function channelsOf(...items: ReturnType<typeof chan>[]) {

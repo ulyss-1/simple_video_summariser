@@ -30,6 +30,7 @@ import {
   type CatalogItem,
   type CatalogLimit,
 } from '../lib/channelCatalog'
+import { deleteConfirmText, unfollowConfirmText } from '../lib/channelConfirm'
 import { publishedDate } from '../lib/library'
 import { toggleInSet } from '../lib/selection'
 
@@ -453,9 +454,7 @@ function ChannelSection({ channelId, detail }: { channelId: string; detail: Chan
         >
           {open === 'unfollow' ? (
             <>
-              <p>
-                {`Stop following ${title}? Its ${count} video${count === 1 ? '' : 's'} stay in the Library. New uploads are no longer checked, and an unfinished backfill is cancelled.`}
-              </p>
+              <p>{unfollowConfirmText(title, count)}</p>
               <button className="btn btn--primary" type="button" disabled={busy} onClick={confirmUnfollow}>
                 Confirm unfollow
               </button>
@@ -465,11 +464,7 @@ function ChannelSection({ channelId, detail }: { channelId: string; detail: Chan
             </>
           ) : (
             <>
-              <p>
-                {count === 0
-                  ? `Delete ${title}? It has no videos in the Library.`
-                  : `Delete ${title} and all ${count} of its videos, including videos you added by URL? Their transcripts, summaries and stored audio are permanently removed and any processing is stopped. Following the channel again will not bring these videos back; adding a video by its URL processes it again.`}
-              </p>
+              <p>{deleteConfirmText(title, count)}</p>
               <button
                 className="btn btn--primary"
                 type="button"

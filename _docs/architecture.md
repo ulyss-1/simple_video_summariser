@@ -1406,7 +1406,7 @@ the queue) also has a NULL class; an `analyze` job with a malformed
 web/src/
 ├── api/           # generated TS client from OpenAPI (D12) — never hand-written
 ├── hooks/         # TanStack Query hooks, one per resource
-├── routes/        # Library, VideoDetail, Transcript, Search, Compare, Ops, ChannelCatalog, ImportPlaylist, RecentlyDeleted
+├── routes/        # Library, VideoDetail, Transcript, Search, Compare, Ops, Channels, ChannelCatalog, ImportPlaylist, RecentlyDeleted
 ├── components/
 │   ├── Player.tsx        # youtube-nocookie IFrame; exposes seekTo()  (D12b)
 │   ├── Timestamp.tsx     # single click-to-seek primitive, used everywhere
@@ -1440,6 +1440,13 @@ web/src/
   removes the channel's cached queries and those of its videos found in the cache
   (`forgetChannel` in `hooks/forgetVideos.ts`). The Library's active channel filter
   links to the page ("Manage channel").
+- **Channels page (#447).** `/channels` lists every channel (`useChannels`, the first
+  page of `GET /channels`, nothing paginated) with its logo (`<img>` of
+  `/api/channels/{id}/logo`, same origin, so the CSP is unchanged), state, counts and the
+  actions Open, Follow (`POST /channels`, `useRegisterChannel`), Unfollow and Delete
+  (`useUnfollowChannel`, `useDeleteChannel`, each behind the inline confirmation shared with the
+  catalog page). Unlike the catalog page, a delete stays on the page; the invalidation of
+  `['channels']` moves or removes the row.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While
