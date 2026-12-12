@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -66,7 +67,12 @@ from common.queue import (
 )
 from common.repo.backfill_requests import create_request
 from common.repo.channel_catalog import get_enrichment_state, retry_enrichment
-from common.repo.channels import channel_exists, fill_channel_title, register_channel
+from common.repo.channels import (
+    channel_exists,
+    fill_channel_title,
+    register_channel,
+    rename_channel,
+)
 from common.repo.deleted_videos import VideoNotFound, delete_video, delete_videos
 from common.repo.jobs import (
     active_job,
@@ -110,7 +116,13 @@ from services.api.deps import (
     rate_limit,
 )
 from services.api.playlists import resolve_playlist
-from services.api.schemas import CatalogLimit, CatalogPageOut, catalog_page_out
+from services.api.schemas import (
+    CatalogLimit,
+    CatalogPageOut,
+    ChannelDetailOut,
+    catalog_page_out,
+    channel_detail_out,
+)
 
 _log = structlog.get_logger(__name__)
 
@@ -151,6 +163,9 @@ BAD_CHANNEL_REF = (
 CHANNEL_NOT_FOUND = "channel not found"
 CHANNEL_LOOKUP_UNAVAILABLE = "channel lookup is unavailable; try again later"
 CHANNEL_LOOKUP_BROKEN = "channel lookup failed"
+MAX_CHANNEL_NAME_CHARS = 100  # PATCH /channels/{id} cap (#449); read at request time
+BAD_CHANNEL_NAME_CHARS = "custom_title must not contain control characters"
+CHANNEL_NAME_TOO_LONG = "custom_title must hold at most {limit} characters"
 BAD_BACKFILL_CHANNEL = "channel_id must be a canonical YouTube channel ID (UC + 22 characters)"
 CHANNEL_NOT_REGISTERED = "channel is not registered; register it with POST /channels first"
 BACKFILL_REQUEST_ACTIVE = "a backfill request is already pending or running for this channel"
@@ -1349,6 +1364,89 @@ def post_channel_unfollow(
             else UnfollowBackfill(backfill_id=cancel.backfill_id, cancelled_jobs=cancel.cancelled)
         ),
     )
+
+
+def _is_trimmed(char: str) -> bool:
+    """Whitespace removed from both ends of a name: a tab, or any non-control whitespace."""
+    return char == "\t" or (char.isspace() and unicodedata.category(char) != "Cc")
+
+
+def _trim_channel_name(value: str | None) -> str | None:
+    """Trim a submitted name; blank means ``None`` (reset).
+
+    Only spaces, other non-control whitespace and tab are trimmed at the ends;
+    any other control character (category Cc, NUL included) anywhere in the rest
+    is a ``ValueError`` with a fixed message that never quotes the value.
+    """
+    if value is None:
+        return None
+    start, end = 0, len(value)
+    while start < end and _is_trimmed(value[start]):
+        start += 1
+    while end > start and _is_trimmed(value[end - 1]):
+        end -= 1
+    trimmed = value[start:end]
+    if any(unicodedata.category(c) == "Cc" for c in trimmed):
+        raise ValueError(BAD_CHANNEL_NAME_CHARS)
+    return trimmed or None
+
+
+class RenameChannelRequest(BaseModel):
+    """``{"custom_title": <string or null>}``; the length cap is checked in the route."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    custom_title: str | None
+
+    @field_validator("custom_title")
+    @classmethod
+    def _trim(cls, value: str | None) -> str | None:
+        return _trim_channel_name(value)
+
+
+@router.patch(
+    "/channels/{channel_id:untrusted}",
+    response_model=ChannelDetailOut,
+    dependencies=[Depends(_require_json_content_type)],
+    responses={
+        404: {"description": "Unknown channel"},
+        415: {"description": "The body is not JSON"},
+        422: {"description": "Malformed channel ID or name"},
+    },
+)
+def patch_channel(
+    channel_id: Annotated[str, Depends(_delete_channel_id)],
+    body: RenameChannelRequest,
+    conn: Annotated[psycopg.Connection[Any], Depends(get_conn)],
+) -> ChannelDetailOut:
+    """Give a channel a name of its own, or reset it with null or a blank (#449).
+
+    The name replaces the YouTube title wherever a channel name is shown;
+    ``channels.title`` is never touched. One ``UPDATE ... RETURNING``, never an
+    upsert, so a channel deleted at the same moment answers 404 and stays deleted.
+    The answer is the same object as ``GET /channels/{id}``.
+    """
+    name = body.custom_title
+    if name is not None and len(name) > MAX_CHANNEL_NAME_CHARS:
+        raise RequestValidationError(
+            [
+                {
+                    "loc": ("body", "custom_title"),
+                    "msg": CHANNEL_NAME_TOO_LONG.format(limit=MAX_CHANNEL_NAME_CHARS),
+                    "type": "value_error",
+                }
+            ]
+        )
+    _require_idle(conn)
+    try:
+        with conn.transaction():
+            channel = rename_channel(conn, channel_id, name)
+    except psycopg.OperationalError as exc:
+        raise DatabaseUnavailable from exc
+    if channel is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, CHANNEL_NOT_REGISTERED)
+    _log.info("channel.renamed", channel_id=channel_id, reset=name is None)
+    return channel_detail_out(channel)
 
 
 class DeleteChannelBackfill(BaseModel):
