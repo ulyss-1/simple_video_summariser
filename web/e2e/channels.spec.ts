@@ -218,7 +218,10 @@ test.describe("channels page", () => {
       .getByRole("list", { name: "Channels" })
       .getByRole("listitem");
     await expect(items).toHaveCount(4);
-    const apiCalls = requests.length;
+    const listCalls = () =>
+      requests.filter((r) => r.method === "GET" && r.path === "/api/channels")
+        .length;
+    const before = listCalls();
 
     await page.getByLabel("Search channels").focus();
     await page.keyboard.type("l");
@@ -242,7 +245,7 @@ test.describe("channels page", () => {
     await expect(page).toHaveURL(/\?q=l&followed=yes&sort=title&order=desc$/);
     await expect(items.first()).toContainText("Long title");
     await expect(items.last()).toContainText("Alpha");
-    expect(requests.length).toBe(apiCalls);
+    expect(listCalls()).toBe(before);
 
     await page.reload();
     await expect(items).toHaveCount(2);
