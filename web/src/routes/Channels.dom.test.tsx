@@ -128,7 +128,8 @@ function mount(entry = "/channels") {
   return { client, router };
 }
 
-const registers = () => calls.filter((c) => c.method === 'POST' && c.path === '/api/channels')
+const registers = () =>
+  calls.filter((c) => c.method === "POST" && c.path === "/api/channels");
 const posts = (suffix: string) =>
   calls.filter((c) => c.method === "POST" && c.path.endsWith(suffix));
 const names = () =>
@@ -715,10 +716,244 @@ describe("follow", () => {
         .disabled,
     ).toBe(false);
     await u.click(screen.getByRole("button", { name: "Follow Off" }));
-    await vi.waitFor(() =>
-      expect(
-        registers(),
-      ).toHaveLength(2),
+    await vi.waitFor(() => expect(registers()).toHaveLength(2));
+  });
+});
+describe("search, filter and sort (#448)", () => {
+  const D = uc("d");
+  const seed = () => {
+    rows = [
+      channel(A, { title: "Alpha news", video_count: 1, decoded_count: 0 }),
+      channel(B, { title: "Bravo", active: false, video_count: 10 }),
+      channel(C, { title: "Charlie news", video_count: 5 }),
+    ];
+  };
+  const titles = () =>
+    names().map((li) => li.querySelector("strong")!.textContent);
+  const listCalls = () =>
+    calls.filter((c) => c.method === "GET" && c.path === "/api/channels");
+  const form = () => document.querySelector("form.filters");
+  const matchLine = () => screen.queryByText(/channels match$/);
+  const select = (label: string) =>
+    screen.getByLabelText(label) as HTMLSelectElement;
+  const clearButtons = () =>
+    screen.queryAllByRole("button", { name: "Clear all filters" });
+
+  it("has no form while loading", () => {
+    list = () => new Promise<Response>(() => {});
+    mount();
+    expect(form()).toBeNull();
+  });
+
+  it("has no form on an error", async () => {
+    list = () => json({ detail: "x" }, 500);
+    mount();
+    await screen.findByRole("alert");
+    expect(form()).toBeNull();
+  });
+
+  it("has no form in the No channels yet state", async () => {
+    rows = [];
+    mount();
+    await screen.findByText("No channels yet");
+    expect(form()).toBeNull();
+  });
+
+  it("shows the default view, with no filter line, Order or Clear", async () => {
+    seed();
+    mount();
+    await loaded();
+    expect(titles()).toEqual(["Alpha news", "Charlie news", "Bravo"]);
+    expect(screen.getByLabelText("Search channels")).toBeTruthy();
+    expect(select("Sort by").value).toBe("");
+    expect(screen.queryByLabelText("Order")).toBeNull();
+    expect(clearButtons()).toHaveLength(0);
+    expect(matchLine()).toBeNull();
+    expect(Array.from(select("Show").options).map((o) => o.text)).toEqual([
+      "All channels",
+      "Following",
+      "Not followed",
+    ]);
+    expect(Array.from(select("Sort by").options).map((o) => o.text)).toEqual([
+      "Followed first",
+      "Title",
+      "Date added",
+      "Videos in the Library",
+      "Decoded",
+    ]);
+  });
+
+  it("filters while typing, replacing the history entry, and keeps a space", async () => {
+    seed();
+    const u = setupUser();
+    const { router } = mount();
+    await loaded();
+    await u.type(screen.getByLabelText("Search channels"), "news ");
+    expect(router.state.location.search).toBe("?q=news+");
+    expect(titles()).toEqual(["Alpha news", "Charlie news"]);
+    expect(screen.getByRole("status").textContent).toBe(
+      "2 of 3 channels match",
     );
+    // typing replaced: one step back leaves the page, not an earlier letter
+    expect(router.state.historyAction).toBe("REPLACE");
+    await u.clear(screen.getByLabelText("Search channels"));
+    expect(router.state.location.search).toBe("");
+    expect(matchLine()).toBeNull();
+  });
+
+  it("changes rows and URL with each select, pushing one entry each", async () => {
+    seed();
+    const u = setupUser();
+    const { router } = mount();
+    await loaded();
+    await u.selectOptions(select("Show"), "Not followed");
+    expect(router.state.location.search).toBe("?followed=no");
+    expect(titles()).toEqual(["Bravo"]);
+    await u.selectOptions(select("Show"), "All channels");
+    await u.selectOptions(select("Sort by"), "Videos in the Library");
+    expect(router.state.location.search).toBe("?sort=videos");
+    expect(titles()).toEqual(["Bravo", "Charlie news", "Alpha news"]);
+    expect(select("Order").value).toBe("desc");
+    await u.selectOptions(select("Order"), "Ascending");
+    expect(router.state.location.search).toBe("?sort=videos&order=asc");
+    expect(titles()).toEqual(["Alpha news", "Charlie news", "Bravo"]);
+    await u.selectOptions(select("Sort by"), "Title");
+    expect(router.state.location.search).toBe("?sort=title");
+    await u.selectOptions(select("Sort by"), "Followed first");
+    expect(router.state.location.search).toBe("");
+    expect(screen.queryByLabelText("Order")).toBeNull();
+    await act(() => router.navigate(-1));
+    expect(router.state.location.search).toBe("?sort=title");
+    expect(select("Sort by").value).toBe("title");
+  });
+
+  it("reads the controls from the URL", async () => {
+    seed();
+    mount("/channels?sort=title&order=desc&followed=yes&q=news");
+    await loaded();
+    expect(titles()).toEqual(["Charlie news", "Alpha news"]);
+    expect(select("Order").value).toBe("desc");
+    expect(select("Show").value).toBe("yes");
+    expect(
+      (screen.getByLabelText("Search channels") as HTMLInputElement).value,
+    ).toBe("news");
+  });
+
+  it("drops a bad key with replace, keeps the valid ones and never errors", async () => {
+    seed();
+    const { router } = mount("/channels?sort=bogus&followed=no&order=asc&x=1");
+    await loaded();
+    await vi.waitFor(() =>
+      expect(router.state.location.search).toBe("?followed=no&x=1"),
+    );
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(titles()).toEqual(["Bravo"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("lists everything while a bad q is ignored", async () => {
+    seed();
+    mount("/channels?q=%20%20");
+    await loaded();
+    expect(titles()).toHaveLength(3);
+  });
+
+  it("shows Clear all filters only for q or followed, and it keeps the sort", async () => {
+    seed();
+    const u = setupUser();
+    const { router } = mount("/channels?sort=title");
+    await loaded();
+    expect(clearButtons()).toHaveLength(0);
+    await u.type(screen.getByLabelText("Search channels"), "zzz");
+    await u.selectOptions(select("Show"), "Following");
+    expect(router.state.location.search).toBe("?q=zzz&followed=yes&sort=title");
+    await u.click(clearButtons()[0]!);
+    expect(router.state.location.search).toBe("?sort=title");
+  });
+
+  it("says nothing matches, with a clear button, and keeps the form", async () => {
+    seed();
+    const u = setupUser();
+    const { router } = mount("/channels?q=zzz");
+    await screen.findByText("No channels match these filters");
+    expect(screen.queryByRole("list", { name: "Channels" })).toBeNull();
+    expect(screen.queryByText("No channels yet")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe(
+      "0 of 3 channels match",
+    );
+    expect(screen.getByLabelText("Search channels")).toBeTruthy();
+    expect(clearButtons()).toHaveLength(2);
+    await u.click(clearButtons()[1]!);
+    expect(router.state.location.search).toBe("");
+    expect(titles()).toHaveLength(3);
+  });
+
+  it("never renders the URL's text as HTML or in the lines", async () => {
+    seed();
+    mount("/channels?q=" + encodeURIComponent("<img src=x onerror=alert(1)>"));
+    await screen.findByText("No channels match these filters");
+    expect(document.querySelector("img[src='x']")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe(
+      "0 of 3 channels match",
+    );
+  });
+
+  it("closes an open confirmation when a control changes", async () => {
+    seed();
+    const u = setupUser();
+    mount();
+    await loaded();
+    await u.click(screen.getByRole("button", { name: "Delete Alpha news" }));
+    expect(screen.getByRole("button", { name: "Confirm delete" })).toBeTruthy();
+    await u.selectOptions(select("Sort by"), "Title");
+    expect(screen.queryByRole("button", { name: "Confirm delete" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Unfollow Alpha news" }));
+    await u.type(screen.getByLabelText("Search channels"), "a");
+    expect(
+      screen.queryByRole("button", { name: "Confirm unfollow" }),
+    ).toBeNull();
+  });
+
+  it("removes an unfollowed row under followed=yes and focuses the status line", async () => {
+    seed();
+    const u = setupUser();
+    mount("/channels?followed=yes");
+    await loaded();
+    await u.click(screen.getByRole("button", { name: "Unfollow Alpha news" }));
+    await u.click(screen.getByRole("button", { name: "Confirm unfollow" }));
+    await vi.waitFor(() => expect(titles()).toEqual(["Charlie news"]));
+    expect(document.activeElement).toBe(status());
+    expect(status().textContent).toBe("Channel unfollowed");
+  });
+
+  it("keeps the Showing N of T line beside the match line", async () => {
+    seed();
+    total = 12;
+    mount("/channels?q=news");
+    await loaded();
+    expect(screen.getByText("Showing 3 of 12 channels")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "2 of 3 channels match",
+    );
+  });
+
+  it("makes no new request when a control changes", async () => {
+    seed();
+    const u = setupUser();
+    mount();
+    await loaded();
+    const before = calls.length;
+    await u.type(screen.getByLabelText("Search channels"), "al");
+    await u.selectOptions(select("Show"), "Following");
+    await u.selectOptions(select("Sort by"), "Decoded");
+    expect(calls.length).toBe(before);
+    expect(listCalls()).toHaveLength(1);
+  });
+
+  it("finds an unnamed channel by its ID", async () => {
+    rows = [channel(D, { title: null }), channel(A)];
+    mount(`/channels?q=${D.slice(0, 6)}`);
+    await loaded();
+    expect(titles()).toEqual([D]);
   });
 });
