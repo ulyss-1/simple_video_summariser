@@ -48,7 +48,7 @@ async function typeCases(): Promise<void> {
 
   // -- query ----------------------------------------------------------------------
   await api.get('/videos')
-  await api.get('/videos', { params: { query: { limit: 5, status: 'done' } } })
+  await api.get('/videos', { params: { query: { limit: 5, status: ['done'] } } })
   await api.get('/videos', { params: {} })
   // @ts-expect-error an unknown query key
   await api.get('/videos', { params: { query: { nope: 1 } } })

@@ -1282,7 +1282,7 @@ separated per D13.
 | `POST` | `/channels/{id}/catalog/process` | `{video_ids}` (1 to 5000, unique, canonical); `202` with one result per ID in request order: `queued` with its `job_id`, `already_known`, or `rejected` (`not_in_catalog`); idempotent (#242) |
 | `POST` | `/channels/{id}/backfill/cancel` | `{backfill_id}`; ends the matching active request and deletes only its pending backfill-priority `ingest` jobs; a matching running `ingest` finishes normally and is excluded from `cancelled`, while already-created `transcribe` and `analyze` jobs are not cancelled (#116, #166) |
 | `POST` | `/videos/{id}/reanalyze` | force new `analyze` at current version |
-| `GET` | `/videos` | paginated library view (each item also has `last_cancelled`, #325); filters: channel, state, date; repeated paired `sort=title|published|status|channel`, `order=asc|desc` (up to four unique keys) |
+| `GET` | `/videos` | paginated library view (each item also has `last_cancelled`, #325); filters: repeated `channel` and repeated `status` (values of one field OR-ed, fields and dates AND-ed; a duplicate, empty, malformed or unknown value, or more than `MAX_CHANNEL_FILTER` = 100 channels, is `422` before database access with a fixed message), date (#452); repeated paired `sort=title|published|status|channel`, `order=asc|desc` (up to four unique keys) |
 | `GET` | `/videos/{id}` | latest analysis + job state. Also `last_cancelled: {job_id, kind, finished_at} \| null` (#300): non-null exactly when the video's newest job (`created_at DESC, id DESC`) is `dead` with `error_class = 'CANCELLED'`, so a page can tell a cancelled video from a never-processed one (`status` stays `idle`/`done`, `last_failure` is unchanged). `GET /videos` carries the same field on every item (#325), read from the same `nc_*` columns; the `status` filter and sort are unchanged, so a cancelled video is selected by `idle` and sorts with it |
 | `GET` | `/videos/{id}/analyses` | all runs (Compare view, D7) |
 | `GET` | `/videos/{id}/analysis-estimate` | estimated USD cost of the LLM analysis per model (#153): `{video_id, summarizer, transcript_chars, batch, estimates: [{model, state, cost_usd, reason, samples}]}`; `state` is `estimated`, `unknown` (with `reason` `no_transcript`, `no_cost_samples` or `no_price`) or `free`; see section 10 |
@@ -1305,8 +1305,9 @@ allowed for a multi-key sequence. Unknown unrelated parameters remain ignored.
 
 The server applies the requested sequence before offset pagination. Title and
 channel compare `lower(...) COLLATE "C"`; title, channel and publication NULLs
-are last in either direction. Status rank ascending is `idle`, `processing`,
-`done`, `unavailable`, `failed`, and descending reverses it. If `published`
+are last in either direction. Status sorts alphabetically by its filter label, ascending `done` (Analysed),
+`failed`, `idle` (Not processed, cancelled included), `processing`, `unavailable`;
+descending reverses it. If `published`
 appears anywhere, `discovered_at DESC` follows all requested keys. Every mode
 ends with exactly one immutable `video_id ASC`; requested directions never
 reverse this final tie-break.

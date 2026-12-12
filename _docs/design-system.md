@@ -222,6 +222,8 @@ and an app footer.
 
 ### 7.3 URL is the state
 
+Library (#452): `channel` and `status` are repeated keys (`?channel=A&channel=B&status=done`); an invalid, duplicate or over-cap value drops the whole key. The Filter disclosure (7.8 pattern) opens an inline panel of checkboxes; a change rebuilds the list at once. A header press sorts by that column alone (primary key: flips direction, keeps other keys); headers show a plain arrow. The bulk-delete selection (7.12) is still dropped on any such change.
+
 Filters, page numbers, the search query and the Compare selection live **only**
 in the URL search params. Invalid params are dropped with
 `setParams(…, { replace: true })`, and the render ignores them, so nothing
