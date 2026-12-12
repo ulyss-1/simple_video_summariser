@@ -483,14 +483,32 @@ narrow widths):
 - **Logo**: `<img src="/api/channels/{id}/logo" alt="" width="48" height="48" loading="lazy">`
   when `has_logo`; when it is false, or the image fails to load, an empty `aria-hidden`
   placeholder of the same size (surface fill, border; no icon, emoji or initial);
-- the title in `<strong>` (the channel ID when there is none) and a text `.badge`:
+- the title in `<strong>`, the display name (#449): the custom name, else the YouTube title, else the
+  channel ID; and a text `.badge`:
   "Following" or "Not followed" (told by the text and the left border, never colour alone);
 - a muted line `Added {YYYY-MM-DD} · {N} video(s) in the Library · decoded {N}` (UTC; "Date
   unknown" when it does not parse; counts through `formatCount`) and a second one
   `{N} on YouTube, checked {YYYY-MM-DD}` or "not checked yet";
+- when the row has a custom name and a YouTube title, a muted line `YouTube title: {title}` (hidden
+  otherwise);
 - actions, each with the title in its accessible name: an "Open" link to the catalog
   (`aria-label="Open {title}"`), "Unfollow {title}" for a followed channel or "Follow {title}"
   for an unfollowed one, and "Delete {title}"; all at least 44x44 px.
+
+Edit name (#449, migration `0028`). Each row has an "Edit name" button
+(`aria-label="Edit name of {title}"`, text label). It replaces the `<strong>` and badge with an inline form
+(never a modal): `<input type="text">` labelled "Channel name" (visible `<label>`), pre-filled with the
+custom name (empty when none), `placeholder` the YouTube title (the channel ID when none), `maxLength` 100,
+`autocomplete="off"`, then "Save" (primary) and "Cancel"; the actions wrap under the input at 320 px. Focus
+goes to the input. Only one row is in edit mode: opening another drops the first draft. Save (or Enter) sends
+one `PATCH` with the trimmed text, `null` when it is empty; an unchanged value closes with no request. Escape
+or Cancel closes with no request and returns focus to that row's "Edit name". While the request runs the
+input and both buttons are `disabled`. Success closes the form and the polite status line takes focus:
+`Renamed to {name}`, or after a reset `Name reset to {YouTube title}` (`Name reset` without one); the row may
+move, because the list order follows the display name. Failure keeps the form and the draft with a fixed
+`role="alert"`: `The name is invalid.` (422), `This channel no longer exists.` (404), `The database is
+unavailable. Try again shortly.` (503), else `Could not save the name.`. A row with a custom name also shows
+a "Reset name" button (`aria-label="Reset name of {title}"`) that sends `null` with no confirmation, like Follow.
 
 Unfollow and Delete open the catalog page's inline confirmation (7.7, 7.11, never a modal),
 with the same sentences, produced by one shared module (`lib/channelConfirm.ts`) used by

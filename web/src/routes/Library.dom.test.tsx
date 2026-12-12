@@ -758,7 +758,7 @@ describe('filters', () => {
 })
 
 function chan(id: string, title: string | null) {
-  return { channel_id: id, title, video_count: 1, active: true, added_at: '2026-09-01T00:00:00Z', decoded_count: 0, has_logo: false, youtube_video_count: null, youtube_checked_at: null }
+  return { channel_id: id, title, video_count: 1, active: true, added_at: '2026-09-01T00:00:00Z', decoded_count: 0, youtube_title: null, custom_title: null, has_logo: false, youtube_video_count: null, youtube_checked_at: null }
 }
 
 function channelsOf(...items: ReturnType<typeof chan>[]) {
