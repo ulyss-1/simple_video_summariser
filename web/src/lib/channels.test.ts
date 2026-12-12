@@ -14,6 +14,8 @@ function item(over: Partial<ChannelItem> = {}): ChannelItem {
   return {
     channel_id: UC,
     title: "T",
+    youtube_title: "T",
+    custom_title: null,
     active: true,
     added_at: "2026-09-01T23:30:00Z",
     video_count: 3,

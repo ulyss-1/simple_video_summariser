@@ -25,6 +25,8 @@ function channel(id: string, over: Partial<ChannelItem> = {}): ChannelItem {
   return {
     channel_id: id,
     title: `Channel ${id.slice(2, 3)}`,
+    youtube_title: `Channel ${id.slice(2, 3)}`,
+    custom_title: null,
     active: true,
     added_at: "2026-09-01T23:30:00Z",
     video_count: 3,

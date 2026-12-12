@@ -17,6 +17,7 @@ const PNG = Buffer.from(
 interface Row {
   channel_id: string;
   title: string | null;
+  custom_title?: string | null;
   active: boolean;
   video_count: number;
   has_logo: boolean;
@@ -25,6 +26,15 @@ interface Row {
 }
 
 const base = { added_at: "2026-09-01T00:00:00Z", decoded_count: 1 };
+
+// The API's two parts (#449): `title` is the display name, `youtube_title` what YouTube says.
+const shown = (r: Row) => ({
+  ...base,
+  ...r,
+  title: r.custom_title ?? r.title,
+  youtube_title: r.title,
+  custom_title: r.custom_title ?? null,
+});
 
 test.describe("channels page", () => {
   let rows: Row[];
@@ -89,12 +99,48 @@ test.describe("channels page", () => {
         });
       if (path === "/api/channels" && method === "GET")
         return fulfil({
-          items: rows.map((r) => ({ ...base, ...r })),
+          items: rows.map(shown),
           total: rows.length,
           offset: 0,
           limit: 200,
         });
       const id = /^\/api\/channels\/(UC[\w-]{22})/.exec(path)?.[1];
+      if (id !== undefined && method === "PATCH") {
+        const sent = request.postDataJSON() as { custom_title: string | null };
+        rows = rows.map((r) =>
+          r.channel_id === id ? { ...r, custom_title: sent.custom_title } : r,
+        );
+        return fulfil({
+          ...shown(rows.find((r) => r.channel_id === id)!),
+          monitor_from: base.added_at,
+        });
+      }
+      if (path === "/api/videos" && method === "GET") {
+        const alpha = rows.find((r) => r.channel_id === A)!;
+        return fulfil({
+          items: [
+            {
+              video_id: "vid00000001",
+              title: "A video",
+              channel_id: A,
+              channel_title: alpha.custom_title ?? alpha.title,
+              published_at: "2026-09-01T12:00:00Z",
+              duration_sec: 60,
+              latest_analysis_at: null,
+              has_transcript: false,
+              origin: "manual",
+              unavailable: null,
+              status: "idle",
+              active_job: null,
+              last_failure: null,
+              last_cancelled: null,
+            },
+          ],
+          total: 1,
+          offset: 0,
+          limit: 50,
+        });
+      }
       if (id !== undefined && path.endsWith("/unfollow") && method === "POST") {
         rows = rows.map((r) =>
           r.channel_id === id ? { ...r, active: false } : r,
@@ -208,6 +254,32 @@ test.describe("channels page", () => {
       page.getByRole("list", { name: "Channels" }).getByRole("listitem"),
     ).toHaveCount(3);
     expect(requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
+  });
+
+  test("renames a channel inline, then the Library shows the new name", async ({
+    page,
+  }) => {
+    await page.goto("/channels");
+    await page.getByRole("button", { name: "Edit name of Alpha" }).click();
+    const field = page.getByRole("textbox", { name: "Channel name" });
+    await expect(field).toBeFocused();
+    await field.fill("  Zulu  ");
+    await page.keyboard.press("Enter");
+
+    await expect(
+      page.getByText("Renamed to Zulu", { exact: true }),
+    ).toBeFocused();
+    await expect(page.getByText("YouTube title: Alpha")).toBeVisible();
+    expect(requests.filter((r) => r.method === "PATCH")).toEqual([
+      { method: "PATCH", path: `/api/channels/${A}` },
+    ]);
+
+    await page.getByRole("link", { name: "Library", exact: true }).click();
+    const row = page.getByRole("row", { name: /A video/ });
+    await expect(row).toContainText("Zulu");
+    await expect(row).not.toContainText("Alpha");
+    await page.getByRole("button", { name: /^Filter/ }).click();
+    await expect(page.getByRole("checkbox", { name: "Zulu" })).toBeVisible();
   });
 
   for (const scheme of ["light", "dark"] as const) {

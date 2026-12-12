@@ -58,6 +58,8 @@ from typing import Any, Literal
 
 import psycopg
 
+from common.repo.channels import display_name_sql
+
 _START, _STOP, _DELIM = "\x01", "\x02", "\x03"
 _PROTECT = {"<": "\ue000", ">": "\ue001", "&": "\ue002"}
 _RESTORE = str.maketrans({v: k for k, v in _PROTECT.items()})
@@ -168,7 +170,7 @@ WITH q AS (
            transcript_search_tsquery(%(q)s) AS any_config
 ),
 page AS (
-    SELECT v.video_id, v.title, v.channel_id, c.title AS channel_title,
+    SELECT v.video_id, v.title, v.channel_id, {display_name_sql('c')} AS channel_title,
            v.published_at, v.duration_sec, v.unavailable, sd.fts, sd.analysis_text,
            bt.id AS transcript_id, k.cfg,
            ts_rank_cd('{RANK_WEIGHTS}', sd.fts, r.rq, 1) AS rank

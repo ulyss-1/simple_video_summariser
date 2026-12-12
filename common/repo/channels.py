@@ -13,6 +13,18 @@ from common.models import Channel, ChannelListItem, ChannelLogo, ChannelPage
 from common.repo._hygiene import clean_text
 
 _log = structlog.get_logger(__name__)
+
+
+def display_name_sql(alias: str = "") -> str:
+    """The one SQL expression for a channel's display name (#449).
+
+    ``COALESCE(custom_title, title)``: the owner's name, else the YouTube title.
+    Every read that shows a channel name uses this, so the rule lives here only.
+    ``alias`` is the table alias of ``channels`` in that query, if it has one.
+    """
+    prefix = f"{alias}." if alias else ""
+    return f"COALESCE({prefix}custom_title, {prefix}title)"
+
 FEED_GAP_REASONS = ("suspected", "no_anchor", "listing_window_exhausted")
 
 
@@ -171,7 +183,9 @@ def deactivate_channel(conn: psycopg.Connection[Any], channel_id: str) -> bool |
 @dataclass(frozen=True, slots=True)
 class ChannelDetail:
     channel_id: str
-    title: str | None
+    title: str | None  # the display name (#449)
+    youtube_title: str | None
+    custom_title: str | None
     active: bool
     monitor_from: datetime
     added_at: datetime
@@ -182,15 +196,41 @@ def get_channel(conn: psycopg.Connection[Any], channel_id: str) -> ChannelDetail
     """One channel with its ``videos`` row count, or ``None`` (#235). Read-only."""
     row = conn.execute(
         """
-        SELECT c.channel_id, c.title, c.active, c.monitor_from, c.added_at,
-               (SELECT count(*) FROM videos v WHERE v.channel_id = c.channel_id)
+        SELECT c.channel_id, {display}, c.title, c.custom_title, c.active, c.monitor_from,
+               c.added_at, (SELECT count(*) FROM videos v WHERE v.channel_id = c.channel_id)
         FROM channels c WHERE c.channel_id = %s
-        """,
+        """.format(display=display_name_sql("c")),
         (channel_id,),
     ).fetchone()
     if row is None:
         return None
-    return ChannelDetail(row[0], row[1], row[2], row[3], row[4], int(row[5]))
+    return _channel_detail(row)
+
+
+def _channel_detail(row: tuple[Any, ...]) -> ChannelDetail:
+    return ChannelDetail(row[0], row[1], row[2], row[3], row[4], row[5], row[6], int(row[7]))
+
+
+def rename_channel(
+    conn: psycopg.Connection[Any], channel_id: str, custom_title: str | None
+) -> ChannelDetail | None:
+    """Set the owner's name of ``channel_id``; ``None`` clears it (#449).
+
+    One ``UPDATE ... WHERE channel_id = ... RETURNING`` and never an upsert: a
+    channel deleted concurrently gives ``None`` and is not recreated. Takes only
+    the row lock the ``UPDATE`` takes. ``title`` (the YouTube title) is untouched,
+    and this is the only statement that writes ``custom_title``. The caller has
+    trimmed and validated the value; the CHECKs are the backstop.
+    """
+    row = conn.execute(
+        """
+        UPDATE channels c SET custom_title = %(name)s WHERE c.channel_id = %(id)s
+        RETURNING c.channel_id, {display}, c.title, c.custom_title, c.active, c.monitor_from,
+                  c.added_at, (SELECT count(*) FROM videos v WHERE v.channel_id = c.channel_id)
+        """.format(display=display_name_sql("c")),
+        {"name": custom_title, "id": channel_id},
+    ).fetchone()
+    return None if row is None else _channel_detail(row)
 
 
 def list_active_channels(conn: psycopg.Connection[Any]) -> list[Channel]:
@@ -211,7 +251,9 @@ def list_active_channels(conn: psycopg.Connection[Any]) -> list[Channel]:
 def list_channels(conn: psycopg.Connection[Any], *, offset: int, limit: int) -> ChannelPage:
     """One page of every channel, active or not, plus the total count (#119).
 
-    Ordered by ``title ASC NULLS LAST, channel_id ASC`` (a total order).
+    Ordered by the display name (``COALESCE(custom_title, title)``, #449) ``ASC
+    NULLS LAST, channel_id ASC`` (a total order). ``title`` is the display name;
+    ``youtube_title`` and ``custom_title`` are the two parts.
     ``video_count`` is the number of ``videos`` rows with that ``channel_id``;
     videos without a channel count nowhere. ``decoded_count`` is how many of
     them have at least one ``analyses`` row (the Library's ``done``). The logo
@@ -219,22 +261,23 @@ def list_channels(conn: psycopg.Connection[Any], *, offset: int, limit: int) -> 
     ``limit`` is: the page with its counts, and the total.
     """
     rows = conn.execute(
-        """
-        SELECT c.channel_id, c.title, c.active,
+        f"""
+        SELECT c.channel_id, c.display, c.active,
                (SELECT count(*) FROM videos v WHERE v.channel_id = c.channel_id),
                c.added_at,
                (SELECT count(*) FROM videos v
                 WHERE v.channel_id = c.channel_id
                   AND EXISTS (SELECT 1 FROM analyses a WHERE a.video_id = v.video_id)),
-               c.youtube_video_count, c.youtube_checked_at, c.has_logo
+               c.youtube_video_count, c.youtube_checked_at, c.has_logo,
+               c.title, c.custom_title
         FROM (
-            SELECT channel_id, title, active, added_at, youtube_video_count,
-                   youtube_checked_at, logo_image IS NOT NULL AS has_logo
+            SELECT channel_id, {display_name_sql()} AS display, title, custom_title, active, added_at,
+                   youtube_video_count, youtube_checked_at, logo_image IS NOT NULL AS has_logo
             FROM channels
-            ORDER BY title ASC NULLS LAST, channel_id ASC
+            ORDER BY display ASC NULLS LAST, channel_id ASC
             OFFSET %(offset)s LIMIT %(limit)s
         ) c
-        ORDER BY c.title ASC NULLS LAST, c.channel_id ASC
+        ORDER BY c.display ASC NULLS LAST, c.channel_id ASC
         """,
         {"offset": offset, "limit": limit},
     ).fetchall()
@@ -252,6 +295,8 @@ def list_channels(conn: psycopg.Connection[Any], *, offset: int, limit: int) -> 
                 youtube_video_count=r[6],
                 youtube_checked_at=r[7],
                 has_logo=bool(r[8]),
+                youtube_title=r[9],
+                custom_title=r[10],
             )
             for r in rows
         ),
@@ -449,9 +494,10 @@ def list_ops_channels(
     where = "poll_failing_since IS NOT NULL" if failing else (
         "poll_failing_since IS NOT NULL OR feed_gap_reason IS NOT NULL" if attention else "true"
     )
+    display = display_name_sql()
     rows = conn.execute(
         f"""
-        SELECT channel_id, title, poll_failing_since, poll_failures, last_poll_err,
+        SELECT channel_id, {display}, poll_failing_since, poll_failures, last_poll_err,
                feed_gap_detected_at, feed_gap_reason
         FROM channels
         WHERE {where}
@@ -459,7 +505,7 @@ def list_ops_channels(
                       WHEN feed_gap_reason IS NOT NULL THEN 1 ELSE 2 END,
                  CASE WHEN poll_failing_since IS NOT NULL THEN poll_failing_since END ASC,
                  CASE WHEN poll_failing_since IS NULL THEN feed_gap_detected_at END ASC,
-                 title ASC NULLS LAST, channel_id ASC
+                 {display} ASC NULLS LAST, channel_id ASC
         """
     ).fetchall()
     return [OpsChannel(*row) for row in rows]
@@ -479,15 +525,15 @@ def feed_gap_counts(conn: psycopg.Connection[Any]) -> dict[str, int]:
 
 
 def get_channel_title(conn: psycopg.Connection[Any], channel_id: str) -> str | None:
-    """The stored title of ``channel_id`` (#45), read-only.
+    """The display name of ``channel_id`` (#45, #449), read-only.
 
-    ``None`` for an empty or unknown ``channel_id`` and for a channel whose
-    title is NULL or empty.
+    The owner's name, else the YouTube title. ``None`` for an empty or unknown
+    ``channel_id`` and for a channel with neither (or an empty one).
     """
     if not channel_id:
         return None
     row = conn.execute(
-        "SELECT title FROM channels WHERE channel_id = %s", (channel_id,)
+        f"SELECT {display_name_sql()} FROM channels WHERE channel_id = %s", (channel_id,)
     ).fetchone()
     if row is None or not row[0]:
         return None

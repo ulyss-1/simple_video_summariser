@@ -23,6 +23,8 @@ function detail(over: Partial<Detail> = {}): Detail {
   return {
     channel_id: UC,
     title: 'Example channel',
+    youtube_title: 'Example channel',
+    custom_title: null,
     active: true,
     added_at: '2026-09-01T10:00:00Z',
     monitor_from: '2026-09-02T23:30:00Z',
