@@ -210,6 +210,73 @@ test.describe("channels page", () => {
     expect(requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
   });
 
+  test("searches, filters and sorts with the keyboard, and the URL keeps the view", async ({
+    page,
+  }) => {
+    await page.goto("/channels");
+    const items = page
+      .getByRole("list", { name: "Channels" })
+      .getByRole("listitem");
+    await expect(items).toHaveCount(4);
+    const apiCalls = requests.length;
+
+    await page.getByLabel("Search channels").focus();
+    await page.keyboard.type("l");
+    await expect(items).toHaveCount(2);
+    await expect(page.getByText("2 of 4 channels match")).toBeVisible();
+
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Show")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page).toHaveURL(/\?q=l&followed=yes$/);
+
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Sort by")).toBeFocused();
+    await page.keyboard.type("Ti");
+    await expect(page).toHaveURL(/\?q=l&followed=yes&sort=title$/);
+    await expect(items.first()).toContainText("Alpha");
+
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Order")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page).toHaveURL(/\?q=l&followed=yes&sort=title&order=desc$/);
+    await expect(items.first()).toContainText("Long title");
+    await expect(items.last()).toContainText("Alpha");
+    expect(requests.length).toBe(apiCalls);
+
+    await page.reload();
+    await expect(items).toHaveCount(2);
+    await expect(items.first()).toContainText("Long title");
+    await expect(page.getByLabel("Search channels")).toHaveValue("l");
+    await expect(page.getByLabel("Order")).toHaveValue("desc");
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\?q=l&followed=yes&sort=title$/);
+    await expect(items.first()).toContainText("Alpha");
+  });
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`does not scroll sideways at 360 px with all four controls, ${scheme} theme`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.goto("/channels?sort=added&q=" + "w".repeat(100));
+      await expect(page.getByLabel("Order")).toBeVisible();
+      await page.getByLabel("Search channels").fill("x".repeat(200));
+      await expect(page.getByLabel("Search channels")).toHaveValue(
+        "x".repeat(100),
+      );
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth <=
+            document.documentElement.clientWidth,
+        ),
+      ).toBe(true);
+    });
+  }
+
   for (const scheme of ["light", "dark"] as const) {
     for (const [width, label] of [
       [360, "360 px"],
