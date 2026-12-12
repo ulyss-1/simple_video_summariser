@@ -1,6 +1,6 @@
 """Planner service entrypoint (issue #38; architecture.md §1, §11.1).
 
-``python -m services.planner.main`` runs the ten periodic maintenance tasks
+``python -m services.planner.main`` runs the eleven periodic maintenance tasks
 in one long-lived process, each on its own interval:
 
 ============================  ============================  =============================
@@ -20,6 +20,8 @@ task                          interval                      what it does
                                                             backfill request (#115)
 ``catalog_enrichment``        ``CATALOG_ENRICH_INTERVAL_SEC`` one bounded batch of channel catalog rows
                                                             gets its description and date (#242)
+``channel_info``              ``CHANNEL_INFO_INTERVAL_SEC`` one bounded batch of channels gets its logo
+                                                            and YouTube video count (#446)
 ``dead_letter_alerts``        ``REAP_INTERVAL_SEC``         alert on TOOL_FAILURE / RESOURCE
                                                             dead-letters (#67); a no-op
                                                             without ``ALERT_WEBHOOK_URL``
@@ -94,6 +96,7 @@ from pydantic import ValidationError
 
 from adapters.alerts.webhook import WebhookAlerter
 from adapters.youtube.catalog import YouTubeCatalog
+from adapters.youtube.channel_info import YouTubeChannelInfo
 from adapters.youtube.feed import YouTubeFeed
 from adapters.youtube.metadata import YouTubeMetadata
 from common.config import Settings, get_settings
@@ -112,6 +115,7 @@ from services.planner.catalog_enrichment import (
     CATALOG_ENRICH_FETCH_TIMEOUT_SEC,
     run_catalog_enrichment,
 )
+from services.planner.channel_info import run_channel_info
 from services.planner.fallback import run_auto_caption_fallback_sweep
 from services.planner.poll import poll_channels
 from services.planner.reaper import reap_stale_jobs
@@ -142,6 +146,7 @@ LOCK_KEYS: dict[str, tuple[int, int]] = {
     "stale_analyze": (LOCK_NAMESPACE, 8),
     "channel_backfill": (LOCK_NAMESPACE, 9),
     "catalog_enrichment": (LOCK_NAMESPACE, 10),
+    "channel_info": (LOCK_NAMESPACE, 11),
 }
 
 Connect = Callable[[], psycopg.Connection[Any]]
@@ -367,6 +372,9 @@ def build_registry(settings: Settings, connect: Connect) -> list[Task]:
             batch_size=settings.CATALOG_ENRICH_BATCH_SIZE,
         )
 
+    def channel_info(conn: psycopg.Connection[Any]) -> int:
+        return run_channel_info(conn, YouTubeChannelInfo(cookie_file=settings.YTDLP_COOKIE_FILE))
+
     webhook = settings.ALERT_WEBHOOK_URL
     sink = (
         WebhookAlerter(webhook.get_secret_value(), fmt=settings.ALERT_WEBHOOK_FORMAT)
@@ -397,6 +405,7 @@ def build_registry(settings: Settings, connect: Connect) -> list[Task]:
             settings.CATALOG_ENRICH_INTERVAL_SEC,
             with_conn(catalog_enrichment),
         ),
+        Task("channel_info", settings.CHANNEL_INFO_INTERVAL_SEC, with_conn(channel_info)),
         Task(
             "dead_letter_alerts",
             settings.REAP_INTERVAL_SEC,

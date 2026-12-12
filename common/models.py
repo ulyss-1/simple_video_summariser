@@ -616,6 +616,33 @@ class ChannelListItem:
     title: str | None
     active: bool
     video_count: int
+    added_at: datetime
+    decoded_count: int  # videos with at least one analysis: the Library's ``done`` (#446)
+    youtube_video_count: int | None  # None: never read
+    youtube_checked_at: datetime | None
+    has_logo: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelLogo:
+    """A channel logo to store: validated bytes and the type derived from them (#446)."""
+
+    image: bytes
+    content_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelInfo:
+    """What one refresh learned; ``None`` is "unknown", never "zero" or "no logo" (#446)."""
+
+    logo: ChannelLogo | None
+    video_count: int | None
+
+
+class ChannelInfoSource(Protocol):
+    def fetch(self, channel_id: str) -> ChannelInfo:
+        """Read a channel's logo and YouTube video count; each part may be unknown."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)

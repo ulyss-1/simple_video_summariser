@@ -458,6 +458,22 @@ multi-minute listing would hold a transcriber slot. The API records a row in
 `BACKFILL_INTERVAL_SEC`) takes one bounded slice of the oldest active request per
 run: at most 500 new videos, fewer while 1000 backfill `ingest` jobs are pending.
 
+**Channel info (#446).** The Channels page shows each channel's logo and the number of
+videos YouTube lists. The planner task `channel_info` (every `CHANNEL_INFO_INTERVAL_SEC`,
+advisory lock `(LOCK_NAMESPACE, 11)`) takes active channels whose `info_attempted_at` is
+NULL or over a day old, never-attempted first then oldest, at most 10 per run and none
+after a 90 s budget, and reads two things with no transaction open: the avatar from the
+channel tab (`https://www.youtube.com/channel/<id>`, thumbnail `avatar_uncropped`, size
+rewritten to `=s176`) and the count from the uploads playlist (the same `list_uploads`
+call the backfill uses; `REMOVED` is "unknown", never 0). The channel tab's own
+`playlist_count` is not the video count. The logo is fetched with `urllib` from
+`yt3.googleusercontent.com` only, `https` only, with no redirect, at most 100 KB, only
+JPEG, PNG or WebP whose magic bytes match, and stored in `channels.logo_image`; the API
+serves it from `GET /channels/{id}/logo`. A failed part keeps its old value; one
+`UPDATE` per channel (never an upsert) always sets `info_attempted_at`, so a channel that
+always fails is tried once a day. `POST /channels` makes no such call: a new channel is
+filled by the planner within one interval.
+
 **Channel catalog (#242).** A user can browse a registered channel's uploads and
 queue a hand-picked subset. Browsing must not make a video "known", so the flat
 listing is stored apart from `videos`, in `channel_catalog_entries` (migration
@@ -626,10 +642,22 @@ CREATE TABLE channels (
     poll_failures INTEGER     NOT NULL DEFAULT 0,      -- failed RSS polls in a row; 0 iff poll_failing_since IS NULL (#90)
     feed_gap_detected_at TIMESTAMPTZ,                  -- start of the current unresolved feed gap (#156)
     feed_gap_reason TEXT,                              -- suspected | no_anchor | listing_window_exhausted
+    logo_image    BYTEA,                               -- a small saved copy of the channel logo, <= 100 KB; never read by a list (#446)
+    logo_content_type TEXT,                            -- image/jpeg | image/png | image/webp; NULL iff logo_image IS NULL
+    logo_fetched_at TIMESTAMPTZ,
+    youtube_video_count INTEGER,                       -- videos YouTube listed at the last check; NULL = never read (#446)
+    youtube_checked_at TIMESTAMPTZ,                    -- NULL iff youtube_video_count IS NULL
+    info_attempted_at TIMESTAMPTZ,                     -- last logo/count attempt, success or failure; drives the once-a-day rule (#446)
     CHECK (poll_failures >= 0),
     CHECK ((poll_failures = 0) = (poll_failing_since IS NULL)),
     CHECK (feed_gap_reason IS NULL OR feed_gap_reason IN ('suspected', 'no_anchor', 'listing_window_exhausted')),
-    CHECK ((feed_gap_detected_at IS NULL) = (feed_gap_reason IS NULL))
+    CHECK ((feed_gap_detected_at IS NULL) = (feed_gap_reason IS NULL)),
+    CHECK ((logo_image IS NULL) = (logo_content_type IS NULL)),
+    CHECK (logo_fetched_at IS NOT NULL OR logo_image IS NULL),
+    CHECK (octet_length(logo_image) <= 102400),
+    CHECK (logo_content_type IN ('image/jpeg', 'image/png', 'image/webp')),
+    CHECK (youtube_video_count >= 0),
+    CHECK ((youtube_video_count IS NULL) = (youtube_checked_at IS NULL))
 );
 
 CREATE TABLE videos (
@@ -1239,7 +1267,8 @@ separated per D13.
 | `POST` | `/videos/{id}/cancel` | body `{}`, JSON only (`415` otherwise); stores a cancel request for every `pending` or `running` job of the video (#237). Pending jobs end `CANCELLED` at once; running ones get `cancel_requested_at` and stop at their next checkpoint. Answers `{video_id, jobs: [{job_id, kind, outcome}]}` with `outcome` `cancelled` or `cancel_requested`: `202` if any is `cancel_requested`, else `200` (`jobs: []` when nothing was active); `404` for an unknown or deleted video (so a cancel after `DELETE` is `404`, #303), `422` for a malformed ID. Deletes nothing |
 | `POST` | `/channels` | forward-only; sets `monitor_from`. Accepts a channel ID, `youtube.com/channel/` URL, or `@handle`, `/c/` or `/user/` reference; a name is resolved synchronously with one bounded yt-dlp call (at most 20 s, #81, an exception to the no-processing rule in §1): `404` if it does not exist, `503` on timeout or rate limit, `502` on bad output |
 | `GET` | `/deleted-videos` | `?offset=&limit=` (`offset` 0..`MAX_OFFSET`, `limit` 1..200, default 50, else `422` as `GET /videos`); `{items: [{video_id, title, channel_id, channel_title, deleted_at, restorable}], total}` of the deletion tombstones, `deleted_at DESC, video_id ASC`. `title` and `channel_id` are NULL for tombstones from before #239; `channel_title` comes from a `LEFT JOIN channels` (NULL when the channel is gone or untitled). `restorable` is `false` exactly while the video has a `running` job with a cancel request (`POST /videos` answers `409` then, #303). Tombstones never expire. Restore is `POST /videos` (#239) |
-| `GET` | `/channels` | paginated channel list (id, title, active, video count), powers the Library channel filter |
+| `GET` | `/channels` | paginated channel list, powers the Library channel filter and the Channels page: `{items: [{channel_id, title, active, video_count, added_at, decoded_count, youtube_video_count, youtube_checked_at, has_logo}], total, offset, limit}` (#119, #446). `video_count` counts the channel's `videos` rows; `decoded_count` those with at least one `analyses` row (the Library's `done`); `youtube_video_count` is what YouTube's uploads playlist listed at `youtube_checked_at` (`null` until read; it includes Shorts and live streams and excludes private and members-only videos, so it can differ from the channel page); `has_logo` is `logo_image IS NOT NULL`. No image bytes are read, and the list stays two statements however large `limit` is |
+| `GET` | `/channels/{id}/logo` | the saved logo bytes with the stored `Content-Type`, `Cache-Control: public, max-age=3600` and `X-Content-Type-Options: nosniff` (nginx adds no headers under `/api/`); `404` with one fixed body for an unknown channel and for one without a logo, `422` for a malformed ID; never a redirect to Google, so the CSP's `img-src 'self'` covers it (#446) |
 | `GET` | `/channels/{id}` | one channel, active or not: `{channel_id, title, active, monitor_from, added_at, video_count}` (`video_count` counts its `videos` rows as `GET /channels` does); no subprocess, no write; `404` unknown, `422` malformed ID (#235) |
 | `POST` | `/channels/{id}/unfollow` | body `{}`, JSON only (`415` otherwise); unfollow and keep the videos (#235). In one transaction, channel row first: `active = false`, poll health and feed-gap columns reset, and the channel's pending or running backfill request ended exactly as `backfill/cancel` does. Answers `200` `{channel_id, active: false, changed, backfill: {backfill_id, cancelled_jobs} \| null}`; `changed: false` and nothing else written for an already inactive channel (an ad-hoc stub's request is still ended), so repeating is safe. Videos, transcripts, analyses, tombstones, the catalog snapshot and every other job are untouched. `POST /channels` follows it again, forward-only from `now()`. `404` unknown, `422` malformed ID. Deleting the channel with its videos is #339 |
 | `DELETE` | `/channels/{id}` | delete the channel and every video of it, whatever the `origin` (`rss`, `backfill` or `adhoc`), in one transaction (#339). Each video gets exactly what `POST /videos/delete` does (tombstone, derived data, jobs per #303), through the shared repository function without `MAX_BULK_DELETE`; the active backfill request is ended with the #116 rule first, all of the channel's `backfill_requests` rows are deleted, `channel_catalog_entries` go by their cascade, then the `channels` row. Lock order: channel row `FOR NO KEY UPDATE`, active request, jobs by `id`, `videos` by `video_id`, the row delete (the lock-order note in section 4). Answers `200` `{channel_id, deleted_videos, cancelled_backfill: {backfill_id, cancelled_jobs} \| null}`; media files are unlinked after the commit as in `POST /videos/delete`. Tombstones keep the owner rule: following the channel again and backfilling does not bring the videos back, only an explicit `POST /videos` does. `404` unknown, `422` for a malformed or percent-encoded ID, `503` on a database failure with nothing changed |
@@ -1547,6 +1576,7 @@ than reading `os.environ` directly.
 | `RECONCILE_INTERVAL_SEC` | `21600` | planner: how often each active channel's newest uploads are checked against the RSS feed for videos it dropped (#93) |
 | `BACKFILL_INTERVAL_SEC` | `60` | planner: how often the `channel_backfill` task takes one bounded slice of the oldest pending backfill request (#115) |
 | `CATALOG_ENRICH_INTERVAL_SEC` / `CATALOG_ENRICH_BATCH_SIZE` | `30` / `10` | planner: how often the `catalog_enrichment` task runs and how many channel catalog rows (one yt-dlp call each) it enriches per run (#242) |
+| `CHANNEL_INFO_INTERVAL_SEC` | `300` | planner: how often the `channel_info` task fills and refreshes channel logos and YouTube video counts (#446); each channel is attempted at most once a day |
 | `UPCOMING_MAX_WAIT_DAYS` | `14` | transcriber: ingest reschedules a premiere or live stream until it is available, and dead-letters it this many days after discovery (#65) |
 | `CANCELLED_JOB_RETENTION_DAYS` | `7` | planner: the `reap` task deletes a `dead` / `CANCELLED` job of a deleted video (tombstone, no `videos` row) this many days after it finished (#327); its returned count includes them |
 | `HEARTBEAT_SEC` / `REAP_AFTER_SEC` | `60` / `300` | workers, planner |

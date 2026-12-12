@@ -1,0 +1,23 @@
+{
+ "id": "UCbta0n8i6Rljh0obO7HzG9A",
+ "thumbnails": [
+  {
+   "url": "https://yt3.googleusercontent.com/AEGWSplGhNW-qS9sfA7xc_m7kHi8KgWALbtco_r2eDGUuTVI7EWtHb5LvN2wVxgWgNyNf-lXkA=w1060-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+   "height": 175,
+   "width": 1060,
+   "preference": -10,
+   "id": "0",
+   "resolution": "1060x175"
+  },
+  {
+   "url": "https://yt3.googleusercontent.com/AEGWSplGhNW-qS9sfA7xc_m7kHi8KgWALbtco_r2eDGUuTVI7EWtHb5LvN2wVxgWgNyNf-lXkA=s0",
+   "id": "banner_uncropped",
+   "preference": -5
+  },
+  {
+   "url": "https://yt3.googleusercontent.com/ytc/AIdro_m09H4lK0mGGXyr54Z7aWUbHhT5pNacliyFSgZm3QMvulht=s0",
+   "id": "avatar_uncropped",
+   "preference": 1
+  }
+ ]
+}

@@ -9,7 +9,7 @@ from typing import Any
 import psycopg
 import structlog
 
-from common.models import Channel, ChannelListItem, ChannelPage
+from common.models import Channel, ChannelListItem, ChannelLogo, ChannelPage
 from common.repo._hygiene import clean_text
 
 _log = structlog.get_logger(__name__)
@@ -213,19 +213,27 @@ def list_channels(conn: psycopg.Connection[Any], *, offset: int, limit: int) -> 
 
     Ordered by ``title ASC NULLS LAST, channel_id ASC`` (a total order).
     ``video_count`` is the number of ``videos`` rows with that ``channel_id``;
-    videos without a channel count nowhere. Two statements, however large
+    videos without a channel count nowhere. ``decoded_count`` is how many of
+    them have at least one ``analyses`` row (the Library's ``done``). The logo
+    bytes are never selected, only ``has_logo`` (#446). Two statements, however large
     ``limit`` is: the page with its counts, and the total.
     """
     rows = conn.execute(
         """
-        SELECT c.channel_id, c.title, c.active, count(v.video_id)
+        SELECT c.channel_id, c.title, c.active,
+               (SELECT count(*) FROM videos v WHERE v.channel_id = c.channel_id),
+               c.added_at,
+               (SELECT count(*) FROM videos v
+                WHERE v.channel_id = c.channel_id
+                  AND EXISTS (SELECT 1 FROM analyses a WHERE a.video_id = v.video_id)),
+               c.youtube_video_count, c.youtube_checked_at, c.has_logo
         FROM (
-            SELECT channel_id, title, active FROM channels
+            SELECT channel_id, title, active, added_at, youtube_video_count,
+                   youtube_checked_at, logo_image IS NOT NULL AS has_logo
+            FROM channels
             ORDER BY title ASC NULLS LAST, channel_id ASC
             OFFSET %(offset)s LIMIT %(limit)s
         ) c
-        LEFT JOIN videos v ON v.channel_id = c.channel_id
-        GROUP BY c.channel_id, c.title, c.active
         ORDER BY c.title ASC NULLS LAST, c.channel_id ASC
         """,
         {"offset": offset, "limit": limit},
@@ -234,7 +242,17 @@ def list_channels(conn: psycopg.Connection[Any], *, offset: int, limit: int) -> 
     assert total_row is not None
     return ChannelPage(
         items=tuple(
-            ChannelListItem(channel_id=r[0], title=r[1], active=r[2], video_count=int(r[3]))
+            ChannelListItem(
+                channel_id=r[0],
+                title=r[1],
+                active=r[2],
+                video_count=int(r[3]),
+                added_at=r[4],
+                decoded_count=int(r[5]),
+                youtube_video_count=r[6],
+                youtube_checked_at=r[7],
+                has_logo=bool(r[8]),
+            )
             for r in rows
         ),
         total=int(total_row[0]),
@@ -484,3 +502,69 @@ def fill_channel_title(conn: psycopg.Connection[Any], channel_id: str, title: st
         "UPDATE channels SET title = %(title)s WHERE channel_id = %(id)s AND title IS NULL",
         {"id": channel_id, "title": title},
     )
+
+
+def get_channel_logo(conn: psycopg.Connection[Any], channel_id: str) -> ChannelLogo | None:
+    """The stored logo of ``channel_id``, or ``None`` (no logo, or no such channel) (#446)."""
+    row = conn.execute(
+        "SELECT logo_image, logo_content_type FROM channels"
+        " WHERE channel_id = %s AND logo_image IS NOT NULL",
+        (channel_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return ChannelLogo(bytes(row[0]), row[1])
+
+
+def list_channels_due_for_info(
+    conn: psycopg.Connection[Any], *, attempted_before: datetime, limit: int
+) -> list[str]:
+    """Active channels never attempted, then those last attempted before the cutoff (#446).
+
+    Never-attempted first, then the oldest attempt; at most ``limit``.
+    """
+    rows = conn.execute(
+        """
+        SELECT channel_id FROM channels
+        WHERE active = true
+          AND (info_attempted_at IS NULL OR info_attempted_at < %s)
+        ORDER BY info_attempted_at ASC NULLS FIRST, channel_id ASC
+        LIMIT %s
+        """,
+        (attempted_before, limit),
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+def record_channel_info(
+    conn: psycopg.Connection[Any],
+    channel_id: str,
+    *,
+    now: datetime,
+    logo: ChannelLogo | None,
+    video_count: int | None,
+) -> bool:
+    """Store one refresh outcome with a single ``UPDATE``; ``False`` if the channel is gone (#446).
+
+    ``info_attempted_at`` is always set. The logo columns move together and only
+    with a ``logo``; the count and its check time move together and only with a
+    ``video_count``. A part that is ``None`` keeps its old value. Never an upsert,
+    so a channel deleted during the fetch is not recreated.
+    """
+    sets = ["info_attempted_at = %(now)s"]
+    params: dict[str, Any] = {"now": now, "channel_id": channel_id}
+    if logo is not None:
+        sets += [
+            "logo_image = %(image)s",
+            "logo_content_type = %(ctype)s",
+            "logo_fetched_at = %(now)s",
+        ]
+        params |= {"image": logo.image, "ctype": logo.content_type}
+    if video_count is not None:
+        sets += ["youtube_video_count = %(count)s", "youtube_checked_at = %(now)s"]
+        params["count"] = video_count
+    cur = conn.execute(
+        f"UPDATE channels SET {', '.join(sets)} WHERE channel_id = %(channel_id)s",
+        params,
+    )
+    return cur.rowcount == 1

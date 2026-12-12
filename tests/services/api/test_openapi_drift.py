@@ -13,6 +13,7 @@ REGEN = "python -m services.api.openapi_export && (cd web && npm run gen:api)"
 NON_JSON_ROUTES = {
     ("delete", "/videos/{video_id}"),
     ("get", "/videos/{video_id}/render"),
+    ("get", "/channels/{channel_id}/logo"),
 }
 METHODS = {"get", "put", "post", "delete", "patch", "options", "head"}
 

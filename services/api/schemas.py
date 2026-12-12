@@ -174,6 +174,11 @@ class ChannelItem(BaseModel):
     title: str | None
     active: bool
     video_count: int
+    added_at: UtcDatetime
+    decoded_count: int
+    youtube_video_count: int | None
+    youtube_checked_at: UtcDatetime | None
+    has_logo: bool
 
 
 class ChannelDetailOut(BaseModel):
@@ -235,6 +240,11 @@ def channel_list(page: ChannelPage, *, offset: int, limit: int) -> ChannelList:
                 title=c.title,
                 active=c.active,
                 video_count=c.video_count,
+                added_at=c.added_at,
+                decoded_count=c.decoded_count,
+                youtube_video_count=c.youtube_video_count,
+                youtube_checked_at=c.youtube_checked_at,
+                has_logo=c.has_logo,
             )
             for c in page.items
         ],

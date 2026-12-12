@@ -521,3 +521,157 @@ def test_walking_pages_returns_every_channel_exactly_once(conn: psycopg.Connecti
     ]
 
     assert walked == ["UC3", "UC1", "UC2", "UC4", "UC5", "UC6"]
+
+
+# --- channel info: list fields, logo, refresh writes (#446) -----------------------
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"j" * 20
+PNG = b"\x89PNG\r\n\x1a\n" + b"p" * 20
+
+
+def test_list_channels_adds_added_at_decoded_count_and_the_never_checked_defaults(
+    conn: psycopg.Connection,
+) -> None:
+    from tests.common.repo import read_seed
+
+    _seed_channel(conn, "UCa", "Alpha")
+    _seed_channel(conn, "UCe", "Empty")
+    for n in range(4):
+        _seed_video(conn, f"v{n:010d}", "UCa")
+    # v0: two analyses, v1: one analysis, v2: no analysis, v3: unavailable with no analysis
+    conn.execute("UPDATE videos SET unavailable = 'removed' WHERE video_id = %s", ("v0000000003",))
+    for vid, count in (("v0000000000", 2), ("v0000000001", 1)):
+        tid = read_seed.transcript(conn, vid)
+        for n in range(count):
+            read_seed.analysis(conn, vid, tid, created=n, model=f"m{n}")
+
+    page = list_channels(conn, offset=0, limit=10)
+
+    alpha, empty = page.items
+    assert (alpha.video_count, alpha.decoded_count) == (4, 2)  # per video, not per analysis
+    assert alpha.added_at == datetime(2026, 1, 1, tzinfo=UTC)
+    assert (empty.video_count, empty.decoded_count) == (0, 0)
+    for item in page.items:
+        assert (item.youtube_video_count, item.youtube_checked_at, item.has_logo) == (
+            None,
+            None,
+            False,
+        )
+
+
+def test_list_channels_runs_two_statements_however_many_channels_are_on_the_page(
+    conn: psycopg.Connection,
+) -> None:
+    statements: list[str] = []
+
+    class Counting(psycopg.Cursor):
+        def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+            statements.append(str(query))
+            return super().execute(query, *args, **kwargs)
+
+    for n in range(6):
+        _seed_channel(conn, f"UC{n}", f"Channel {n}")
+    conn.cursor_factory = Counting
+
+    page = list_channels(conn, offset=0, limit=200)
+
+    assert len(page.items) == 6
+    assert len(statements) == 2
+
+
+def test_the_list_and_the_detail_never_select_the_logo_bytes() -> None:
+    import inspect
+
+    for fn in (channels_repo.list_channels, channels_repo.get_channel):
+        source = inspect.getsource(fn).replace("logo_image IS NOT NULL", "")
+        assert "logo_image" not in source
+
+
+def test_has_logo_and_the_youtube_count_come_back_once_recorded(conn: psycopg.Connection) -> None:
+    from common.models import ChannelLogo
+
+    _seed_channel(conn, "UCa", "Alpha")
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+
+    assert channels_repo.record_channel_info(
+        conn, "UCa", now=now, logo=ChannelLogo(JPEG, "image/jpeg"), video_count=7
+    )
+
+    (item,) = list_channels(conn, offset=0, limit=10).items
+    assert (item.has_logo, item.youtube_video_count, item.youtube_checked_at) == (True, 7, now)
+
+
+def test_get_channel_logo_returns_the_bytes_or_none(conn: psycopg.Connection) -> None:
+    from common.models import ChannelLogo
+
+    _seed_channel(conn, "UCa", "Alpha")
+    _seed_channel(conn, "UCb", "Bravo")
+    channels_repo.record_channel_info(
+        conn, "UCa", now=datetime(2026, 12, 1, tzinfo=UTC), logo=ChannelLogo(PNG, "image/png"),
+        video_count=None,
+    )
+
+    assert channels_repo.get_channel_logo(conn, "UCa") == ChannelLogo(PNG, "image/png")
+    assert channels_repo.get_channel_logo(conn, "UCb") is None
+    assert channels_repo.get_channel_logo(conn, "UCnone") is None
+
+
+def _info_row(conn: psycopg.Connection, channel_id: str) -> tuple[Any, ...]:
+    row = conn.execute(
+        "SELECT logo_image, logo_content_type, logo_fetched_at, youtube_video_count,"
+        " youtube_checked_at, info_attempted_at FROM channels WHERE channel_id = %s",
+        (channel_id,),
+    ).fetchone()
+    assert row is not None
+    return (bytes(row[0]) if row[0] is not None else None, *row[1:])
+
+
+def test_a_failed_part_keeps_its_old_value_and_the_attempt_is_always_stamped(
+    conn: psycopg.Connection,
+) -> None:
+    from common.models import ChannelLogo
+
+    _seed_channel(conn, "UCa", "Alpha")
+    first, second, third = (datetime(2026, 12, d, tzinfo=UTC) for d in (1, 2, 3))
+    channels_repo.record_channel_info(
+        conn, "UCa", now=first, logo=ChannelLogo(JPEG, "image/jpeg"), video_count=5
+    )
+
+    channels_repo.record_channel_info(conn, "UCa", now=second, logo=None, video_count=9)
+    assert _info_row(conn, "UCa") == (JPEG, "image/jpeg", first, 9, second, second)
+
+    channels_repo.record_channel_info(conn, "UCa", now=third, logo=None, video_count=None)
+    assert _info_row(conn, "UCa") == (JPEG, "image/jpeg", first, 9, second, third)
+
+
+def test_record_channel_info_for_a_deleted_channel_creates_nothing(
+    conn: psycopg.Connection,
+) -> None:
+    assert not channels_repo.record_channel_info(
+        conn, "UCgone", now=datetime(2026, 12, 1, tzinfo=UTC), logo=None, video_count=3
+    )
+    assert conn.execute("SELECT count(*) FROM channels").fetchone() == (0,)
+
+
+def test_due_channels_are_never_attempted_first_then_oldest_and_only_active_ones(
+    conn: psycopg.Connection,
+) -> None:
+    for cid, active in (("UCa", True), ("UCb", True), ("UCc", True), ("UCd", True), ("UCx", False)):
+        _seed_channel(conn, cid, cid, active=active)
+    for cid, day in (("UCa", 5), ("UCb", 2), ("UCc", 20)):
+        conn.execute(
+            "UPDATE channels SET info_attempted_at = %s WHERE channel_id = %s",
+            (datetime(2026, 12, day, tzinfo=UTC), cid),
+        )
+    cutoff = datetime(2026, 12, 10, tzinfo=UTC)
+
+    assert channels_repo.list_channels_due_for_info(conn, attempted_before=cutoff, limit=10) == [
+        "UCd",  # never attempted
+        "UCb",  # oldest
+        "UCa",
+    ]  # UCc is newer than the cutoff, UCx is inactive
+    assert channels_repo.list_channels_due_for_info(conn, attempted_before=cutoff, limit=2) == [
+        "UCd",
+        "UCb",
+    ]

@@ -30,7 +30,7 @@ import psycopg
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import (
     BaseModel,
     BeforeValidator,
@@ -54,7 +54,12 @@ from common.repo.analyses import (
 )
 from common.repo.backfill_requests import get_request
 from common.repo.channel_catalog import get_catalog_page
-from common.repo.channels import get_channel, get_channel_title, list_channels
+from common.repo.channels import (
+    get_channel,
+    get_channel_logo,
+    get_channel_title,
+    list_channels,
+)
 from common.repo.deleted_videos import list_deleted_videos
 from common.repo.jobs import get_job
 from common.repo.search import search_transcripts
@@ -122,6 +127,7 @@ BAD_BACKFILL_CHANNEL = "channel_id must be a canonical YouTube channel ID (UC + 
 BAD_REQUEST_ID = "request id must be a positive integer"
 BACKFILL_REQUEST_NOT_FOUND = "backfill request not found"
 CHANNEL_NOT_FOUND = "channel not found"
+CHANNEL_LOGO_NOT_FOUND = "channel logo not found"  # unknown channel and no logo look alike (#446)
 CATALOG_NOT_FOUND = "channel catalog not found; discover it first"
 TRANSCRIPT_NOT_FOUND = "transcript not found"
 NO_ANALYSIS_YET = "no analysis yet"
@@ -444,6 +450,28 @@ def get_channel_detail(channel_id: BackfillChannelId, conn: ReadConn) -> schemas
         monitor_from=channel.monitor_from,
         added_at=channel.added_at,
         video_count=channel.video_count,
+    )
+
+
+@router.get(
+    "/channels/{channel_id}/logo",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "The stored logo bytes.",
+            "content": {"image/jpeg": {}, "image/png": {}, "image/webp": {}},
+        }
+    },
+)
+def get_channel_logo_image(channel_id: BackfillChannelId, conn: ReadConn) -> Response:
+    """The channel's saved logo, served from our own origin (#446). Never a redirect."""
+    logo = get_channel_logo(conn, channel_id)
+    if logo is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, CHANNEL_LOGO_NOT_FOUND)
+    return Response(
+        content=logo.image,
+        media_type=logo.content_type,
+        headers={"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"},
     )
 
 
