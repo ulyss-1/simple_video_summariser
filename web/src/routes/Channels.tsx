@@ -73,10 +73,31 @@ export function Channels() {
     setParams(next, { replace: true });
   }, [invalidKeys, params, setParams]);
 
+  // The URL moves before React renders it: the router applies a navigation in a
+  // transition, so a control changed again in that gap would start from a stale
+  // `state` and undo the first change (typing "Ti" in Sort by, a Tab to Order that
+  // lands before the control exists). `written` holds what the controls wrote and
+  // that this render has not shown yet; the next change starts from its newest entry.
+  const written = useRef<{ keys: string[]; state: ChannelsState } | null>(null);
+  const shown = params.toString();
+  useEffect(() => {
+    const pending = written.current;
+    if (pending === null) return;
+    // Caught up with the last write, or the URL went somewhere else (Back): drop it.
+    if (!pending.keys.includes(shown) || pending.keys.at(-1) === shown)
+      written.current = null;
+  }, [shown]);
+
   const go = (patch: Partial<ChannelsState>, replace = false) => {
     // A control change can hide the row that has a confirmation open.
     setOpen(null);
-    setParams(toChannelsSearchParams({ ...state, ...patch }), { replace });
+    const next = { ...(written.current?.state ?? state), ...patch };
+    const search = toChannelsSearchParams(next);
+    written.current = {
+      keys: [...(written.current?.keys ?? []), search.toString()],
+      state: next,
+    };
+    setParams(search, { replace });
   };
   const clearAll = () => go({ q: null, followed: null });
 

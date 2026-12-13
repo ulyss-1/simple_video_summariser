@@ -309,6 +309,9 @@ test.describe("channels page", () => {
     await expect(page.getByLabel("Sort by")).toBeFocused();
     await page.keyboard.type("Ti");
     await expect(page).toHaveURL(/\?q=l&followed=yes&sort=title$/);
+    // The URL changes before React renders it, and Order exists only once a sort is
+    // shown: wait for the control, or the Tab lands on whatever follows Sort by.
+    await expect(page.getByLabel("Order")).toBeVisible();
     await expect(items.first()).toContainText("Alpha");
 
     await page.keyboard.press("Tab");
