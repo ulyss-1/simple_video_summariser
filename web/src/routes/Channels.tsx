@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
+import { ChannelFilters } from "../components/ChannelFilters";
 import { ChannelLogo } from "../components/ChannelLogo";
 import {
   channelsErrorMessage,
@@ -22,8 +23,12 @@ import { deleteConfirmText, unfollowConfirmText } from "../lib/channelConfirm";
 import {
   addedLine,
   channelTitle,
-  orderChannels,
+  hasChannelFilters,
+  parseChannelsParams,
+  toChannelsSearchParams,
+  viewChannels,
   youtubeLine,
+  type ChannelsState,
 } from "../lib/channels";
 
 type Confirmation = "unfollow" | "delete";
@@ -39,6 +44,8 @@ interface OpenConfirmation {
 // React text child, never as HTML.
 export function Channels() {
   const channels = useChannels();
+  const [params, setParams] = useSearchParams();
+  const { state, invalid } = parseChannelsParams(params);
   const [open, setOpen] = useState<OpenConfirmation | null>(null);
   // A fresh object per message, so the same text twice still moves focus again.
   const [status, setStatus] = useState<{ text: string } | null>(null);
@@ -48,10 +55,28 @@ export function Channels() {
     if (status !== null) statusRef.current?.focus();
   }, [status]);
 
-  const items =
-    channels.data === undefined ? [] : orderChannels(channels.data.items);
+  // A bad parameter is dropped from the URL (replace, not push). This render
+  // already ignores it, so the list never empties because of one.
+  const invalidKeys = invalid.join(",");
+  useEffect(() => {
+    if (invalidKeys === "") return;
+    const next = new URLSearchParams(params);
+    for (const key of invalidKeys.split(",")) next.delete(key);
+    setParams(next, { replace: true });
+  }, [invalidKeys, params, setParams]);
+
+  const go = (patch: Partial<ChannelsState>, replace = false) => {
+    // A control change can hide the row that has a confirmation open.
+    setOpen(null);
+    setParams(toChannelsSearchParams({ ...state, ...patch }), { replace });
+  };
+  const clearAll = () => go({ q: null, followed: null });
+
+  const loaded = channels.data?.items ?? [];
+  const items = viewChannels(loaded, state);
+  const filtered = hasChannelFilters(state);
   const total = channels.data?.total ?? 0;
-  const empty = channels.data !== undefined && channels.data.items.length === 0;
+  const empty = channels.data !== undefined && loaded.length === 0;
 
   const addLink = (
     <Link to="/channels/add" className="btn btn--primary">
@@ -99,26 +124,45 @@ export function Channels() {
         </>
       )}
 
-      {items.length > 0 && (
+      {loaded.length > 0 && (
         <>
-          {total > items.length && (
-            <p className="muted">{`Showing ${items.length} of ${total} channels`}</p>
+          <ChannelFilters state={state} onChange={go} onClearAll={clearAll} />
+          {filtered && (
+            <p role="status" className="muted">
+              {`${items.length} of ${loaded.length} channels match`}
+            </p>
           )}
-          <ul className="channel-list" aria-label="Channels">
-            {items.map((item) => (
-              <ChannelRow
-                key={item.channel_id}
-                item={item}
-                open={open?.channelId === item.channel_id ? open.kind : null}
-                onOpen={(kind) => setOpen({ channelId: item.channel_id, kind })}
-                onClose={() => setOpen(null)}
-                onDone={(text) => {
-                  setOpen(null);
-                  setStatus({ text });
-                }}
-              />
-            ))}
-          </ul>
+          {total > loaded.length && (
+            <p className="muted">{`Showing ${loaded.length} of ${total} channels`}</p>
+          )}
+          {items.length === 0 ? (
+            <>
+              <p>No channels match these filters</p>
+              <p>
+                <button className="btn" type="button" onClick={clearAll}>
+                  Clear all filters
+                </button>
+              </p>
+            </>
+          ) : (
+            <ul className="channel-list" aria-label="Channels">
+              {items.map((item) => (
+                <ChannelRow
+                  key={item.channel_id}
+                  item={item}
+                  open={open?.channelId === item.channel_id ? open.kind : null}
+                  onOpen={(kind) =>
+                    setOpen({ channelId: item.channel_id, kind })
+                  }
+                  onClose={() => setOpen(null)}
+                  onDone={(text) => {
+                    setOpen(null);
+                    setStatus({ text });
+                  }}
+                />
+              ))}
+            </ul>
+          )}
         </>
       )}
     </section>

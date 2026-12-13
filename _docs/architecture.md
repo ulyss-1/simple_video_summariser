@@ -1447,7 +1447,9 @@ web/src/
   actions Open, Follow (`POST /channels`, `useRegisterChannel`), Unfollow and Delete
   (`useUnfollowChannel`, `useDeleteChannel`, each behind the inline confirmation shared with the
   catalog page). Unlike the catalog page, a delete stays on the page; the invalidation of
-  `['channels']` moves or removes the row.
+  `['channels']` moves or removes the row. The list is searched, filtered and sorted
+  client-side from URL parameters (`q`, `followed`, `sort`, `order`, #448); nothing is sent to
+  the API for them.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

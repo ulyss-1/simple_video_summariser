@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 const FILES = [
   "Channels.tsx",
+  "../components/ChannelFilters.tsx",
   "../components/ChannelLogo.tsx",
   "../hooks/useChannels.ts",
   "../hooks/useRegisterChannel.ts",
