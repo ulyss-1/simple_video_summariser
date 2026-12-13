@@ -1452,7 +1452,9 @@ web/src/
   actions Open, Follow (`POST /channels`, `useRegisterChannel`), Unfollow and Delete
   (`useUnfollowChannel`, `useDeleteChannel`, each behind the inline confirmation shared with the
   catalog page). Unlike the catalog page, a delete stays on the page; the invalidation of
-  `['channels']` moves or removes the row.
+  `['channels']` moves or removes the row. The list is searched, filtered and sorted
+  client-side from URL parameters (`q`, `followed`, `sort`, `order`, #448); nothing is sent to
+  the API for them.
 - **Channel names (#449).** The owner names a channel inline on the Channels page (`useRenameChannel`,
   `PATCH /channels/{id}`). `title` / `channel_title` in every API object carry the display name, so every page
   shows it by reading the field it read before; only the Channels page reads `youtube_title` and `custom_title`

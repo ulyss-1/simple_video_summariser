@@ -68,12 +68,14 @@ test("ticks two channels and a status, reloads, and sorts by Title with the keyb
   await filter.focus();
   await page.keyboard.press("Enter");
   await expect(filter).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("checkbox", { name: "Channel 02", exact: true }).focus();
-  await page.keyboard.press("Space");
-  await page.getByRole("checkbox", { name: "Channel 05", exact: true }).focus();
-  await page.keyboard.press("Space");
-  await page.getByRole("checkbox", { name: "Failed", exact: true }).focus();
-  await page.keyboard.press("Space");
+  // Wait for each tick to land before the next: a tick updates the URL and re-renders
+  // the panel, and a Space sent while that is pending can hit a stale element.
+  for (const name of ["Channel 02", "Channel 05", "Failed"]) {
+    const box = page.getByRole("checkbox", { name, exact: true });
+    await box.focus();
+    await page.keyboard.press("Space");
+    await expect(box).toBeChecked();
+  }
 
   await expect(page.getByRole("button", { name: "Filter (3)" })).toBeVisible();
   await expect(

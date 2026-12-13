@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
+import { ChannelFilters } from "../components/ChannelFilters";
 import { ChannelLogo } from "../components/ChannelLogo";
 import {
   channelsErrorMessage,
@@ -28,8 +29,12 @@ import { deleteConfirmText, unfollowConfirmText } from "../lib/channelConfirm";
 import {
   addedLine,
   channelTitle,
-  orderChannels,
+  hasChannelFilters,
+  parseChannelsParams,
+  toChannelsSearchParams,
+  viewChannels,
   youtubeLine,
+  type ChannelsState,
 } from "../lib/channels";
 
 type Confirmation = "unfollow" | "delete";
@@ -45,6 +50,8 @@ interface OpenConfirmation {
 // React text child, never as HTML.
 export function Channels() {
   const channels = useChannels();
+  const [params, setParams] = useSearchParams();
+  const { state, invalid } = parseChannelsParams(params);
   const [open, setOpen] = useState<OpenConfirmation | null>(null);
   // The one row whose name is being edited (#449); opening another drops the first draft.
   const [editing, setEditing] = useState<string | null>(null);
@@ -56,10 +63,28 @@ export function Channels() {
     if (status !== null) statusRef.current?.focus();
   }, [status]);
 
-  const items =
-    channels.data === undefined ? [] : orderChannels(channels.data.items);
+  // A bad parameter is dropped from the URL (replace, not push). This render
+  // already ignores it, so the list never empties because of one.
+  const invalidKeys = invalid.join(",");
+  useEffect(() => {
+    if (invalidKeys === "") return;
+    const next = new URLSearchParams(params);
+    for (const key of invalidKeys.split(",")) next.delete(key);
+    setParams(next, { replace: true });
+  }, [invalidKeys, params, setParams]);
+
+  const go = (patch: Partial<ChannelsState>, replace = false) => {
+    // A control change can hide the row that has a confirmation open.
+    setOpen(null);
+    setParams(toChannelsSearchParams({ ...state, ...patch }), { replace });
+  };
+  const clearAll = () => go({ q: null, followed: null });
+
+  const loaded = channels.data?.items ?? [];
+  const items = viewChannels(loaded, state);
+  const filtered = hasChannelFilters(state);
   const total = channels.data?.total ?? 0;
-  const empty = channels.data !== undefined && channels.data.items.length === 0;
+  const empty = channels.data !== undefined && loaded.length === 0;
 
   const addLink = (
     <Link to="/channels/add" className="btn btn--primary">
@@ -107,29 +132,48 @@ export function Channels() {
         </>
       )}
 
-      {items.length > 0 && (
+      {loaded.length > 0 && (
         <>
-          {total > items.length && (
-            <p className="muted">{`Showing ${items.length} of ${total} channels`}</p>
+          <ChannelFilters state={state} onChange={go} onClearAll={clearAll} />
+          {filtered && (
+            <p role="status" className="muted">
+              {`${items.length} of ${loaded.length} channels match`}
+            </p>
           )}
-          <ul className="channel-list" aria-label="Channels">
-            {items.map((item) => (
-              <ChannelRow
-                key={item.channel_id}
-                item={item}
-                open={open?.channelId === item.channel_id ? open.kind : null}
-                onOpen={(kind) => setOpen({ channelId: item.channel_id, kind })}
-                onClose={() => setOpen(null)}
-                editing={editing === item.channel_id}
-                onEdit={() => setEditing(item.channel_id)}
-                onEditClose={() => setEditing(null)}
-                onDone={(text) => {
-                  setOpen(null);
-                  setStatus({ text });
-                }}
-              />
-            ))}
-          </ul>
+          {total > loaded.length && (
+            <p className="muted">{`Showing ${loaded.length} of ${total} channels`}</p>
+          )}
+          {items.length === 0 ? (
+            <>
+              <p>No channels match these filters</p>
+              <p>
+                <button className="btn" type="button" onClick={clearAll}>
+                  Clear all filters
+                </button>
+              </p>
+            </>
+          ) : (
+            <ul className="channel-list" aria-label="Channels">
+              {items.map((item) => (
+                <ChannelRow
+                  key={item.channel_id}
+                  item={item}
+                  open={open?.channelId === item.channel_id ? open.kind : null}
+                  onOpen={(kind) =>
+                    setOpen({ channelId: item.channel_id, kind })
+                  }
+                  onClose={() => setOpen(null)}
+                  editing={editing === item.channel_id}
+                  onEdit={() => setEditing(item.channel_id)}
+                  onEditClose={() => setEditing(null)}
+                  onDone={(text) => {
+                    setOpen(null);
+                    setStatus({ text });
+                  }}
+                />
+              ))}
+            </ul>
+          )}
         </>
       )}
     </section>
@@ -196,10 +240,7 @@ function ChannelRow({
   }, [editing]);
 
   const busy =
-    unfollow.isPending ||
-    del.isPending ||
-    follow.isPending ||
-    rename.isPending;
+    unfollow.isPending || del.isPending || follow.isPending || rename.isPending;
 
   const openConfirm = (kind: Confirmation) => {
     unfollow.reset();
@@ -452,7 +493,8 @@ function ChannelRow({
 
 /** The status line after a rename or a reset (#449), from the API's answer. */
 function renamedNotice(renamed: RenamedChannel): string {
-  if (renamed.custom_title !== null) return `Renamed to ${renamed.custom_title}`;
+  if (renamed.custom_title !== null)
+    return `Renamed to ${renamed.custom_title}`;
   return renamed.youtube_title === null
     ? "Name reset"
     : `Name reset to ${renamed.youtube_title}`;
@@ -507,11 +549,7 @@ function RenameForm({
           onChange={(e) => setDraft(e.target.value)}
         />
       </div>
-      <button
-        type="submit"
-        className="btn btn--primary"
-        disabled={pending}
-      >
+      <button type="submit" className="btn btn--primary" disabled={pending}>
         Save
       </button>
       <button

@@ -224,6 +224,8 @@ and an app footer.
 
 Library (#452): `channel` and `status` are repeated keys (`?channel=A&channel=B&status=done`); an invalid, duplicate or over-cap value drops the whole key. The Filter disclosure (7.8 pattern) opens an inline panel of checkboxes; a change rebuilds the list at once. A header press sorts by that column alone (primary key: flips direction, keeps other keys); headers show a plain arrow. The bulk-delete selection (7.12) is still dropped on any such change.
 
+Channels page (#448): `q`, `followed` (`yes`/`no`), `sort` (`title`, `added`, `videos`, `decoded`) and `order` (`asc`/`desc`), each at most once, applied in the browser to the loaded list. A bad or repeated value, a blank or over-long `q`, or an `order` without `sort` drops that key (`replace`); defaults are omitted. Typing in the search box replaces the history entry; the selects push one entry per change.
+
 Filters, page numbers, the search query and the Compare selection live **only**
 in the URL search params. Invalid params are dropped with
 `setParams(…, { replace: true })`, and the render ignores them, so nothing
@@ -269,7 +271,7 @@ Query owns server state; there is no global client-state store.
 |---|---|---|
 | First load | `<p role="status">` text ending in `…` (U+2026) | "Loading…", "Loading video…", "Loading transcript…", "Loading analyses…" |
 | Page switch | the previous page stays visible (TanStack `placeholderData`); a "Loading…" line appears; Previous/Next are `disabled` | — |
-| Empty | plain `<p>`, distinct wording for "nothing exists" and "nothing matches" | "Nothing has been processed yet" / "No videos match these filters"; "No dead jobs" |
+| Empty | plain `<p>`, distinct wording for "nothing exists" and "nothing matches" | "Nothing has been processed yet" / "No videos match these filters"; "No channels yet" / "No channels match these filters"; "No dead jobs" |
 | Past the last page | text plus a link back | "No videos on this page" + "Go to the last page"; Search: "Go to page 1" |
 | Error | `role="alert"` container with a short message and a **Retry** button | "Could not load videos", "Could not load the transcript" |
 | Database down (HTTP 503) | its own message | "The database is unavailable. Try again shortly." |
@@ -471,7 +473,16 @@ Clear.
 `<ul aria-label="Channels">` with one `<li class="card channel-row">` per channel, from
 `useChannels` (first page, nothing paginated; "Showing N of T channels" appears only when
 `total` exceeds the items received). Followed channels come first, then the unfollowed,
-each group in the API's order (title, no title last); there is no sort control (#448).
+each group in the API's order (title, no title last) by default. Above the list a
+`<form class="card filters">` (shown only once channels were loaded) holds `Search channels`
+(`type="search"`, 100 characters), `Show` (All channels, Following, Not followed), `Sort by`
+(Followed first, Title, Date added, Videos in the Library, Decoded) and `Order` (only with an
+explicit sort; picking a key sets its default direction), plus "Clear all filters" while `q` or
+`followed` is set. The state lives in the URL (7.3) and works on the loaded channels, so no
+request is made. Any explicit sort is one flat list. While a filter is set a
+`role="status"` line reads `{X} of {Y} channels match`; with none passing, "No channels match
+these filters" and a "Clear all filters" button replace the list ("No channels yet" stays for
+an empty library). Changing a control closes an open confirmation.
 Loading is `<p role="status">Loading channels…</p>`; a failure is the 7.5 alert with fixed
 text ("The database is unavailable. Try again shortly." for 503, "Could not load the
 channels." otherwise) and Retry, except for a 4xx. No channels: "No channels yet" and the
