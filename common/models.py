@@ -621,6 +621,8 @@ class ChannelListItem:
     youtube_video_count: int | None  # None: never read
     youtube_checked_at: datetime | None
     has_logo: bool
+    youtube_title: str | None  # ``title`` above is the display name (#449)
+    custom_title: str | None
 
 
 @dataclass(frozen=True, slots=True)

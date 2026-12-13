@@ -7,6 +7,7 @@ from typing import Any
 
 import psycopg
 
+from common.repo.channels import display_name_sql
 from common.repo.jobs import (
     VideoCancelEntry,
     VideoNotFound,
@@ -140,7 +141,7 @@ def list_deleted_videos(
     total_row = conn.execute("SELECT count(*) FROM deleted_videos").fetchone()
     rows = conn.execute(
         """
-        SELECT d.video_id, d.title, d.channel_id, c.title, d.deleted_at,
+        SELECT d.video_id, d.title, d.channel_id, {display}, d.deleted_at,
                NOT EXISTS (
                    SELECT 1 FROM jobs j
                    WHERE j.video_id = d.video_id AND j.state = 'running'
@@ -150,7 +151,7 @@ def list_deleted_videos(
         LEFT JOIN channels c ON c.channel_id = d.channel_id
         ORDER BY d.deleted_at DESC, d.video_id COLLATE "C" ASC
         LIMIT %s OFFSET %s
-        """,
+        """.format(display=display_name_sql("c")),
         (limit, offset),
     ).fetchall()
     items = [

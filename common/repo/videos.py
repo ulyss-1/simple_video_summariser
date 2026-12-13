@@ -21,6 +21,7 @@ from common.models import (
     VideoSummary,
 )
 from common.repo._hygiene import clean_text
+from common.repo.channels import display_name_sql
 
 _UNAVAILABLE_REASONS = {"removed", "private", "geoblocked", "agegated", "short"}
 
@@ -472,7 +473,7 @@ _VIDEO_STATUS_JOINS = """
 """
 
 _VIDEO_READ = f"""
-    SELECT v.video_id, v.title, v.channel_id, c.title AS channel_title,
+    SELECT v.video_id, v.title, v.channel_id, {display_name_sql('c')} AS channel_title,
            v.published_at, v.duration_sec, v.origin, v.unavailable,
            {_VIDEO_STATUS_SQL} AS status,
            aj.id AS aj_id, aj.kind AS aj_kind, aj.state AS aj_state,

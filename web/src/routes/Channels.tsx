@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChannelFilters } from "../components/ChannelFilters";
 import { ChannelLogo } from "../components/ChannelLogo";
@@ -14,6 +14,12 @@ import {
   useDeleteChannel,
 } from "../hooks/useDeleteChannel";
 import { useRegisterChannel } from "../hooks/useRegisterChannel";
+import {
+  MAX_CHANNEL_NAME_CHARS,
+  renameErrorMessage,
+  useRenameChannel,
+  type RenamedChannel,
+} from "../hooks/useRenameChannel";
 import {
   unfollowErrorMessage,
   useUnfollowChannel,
@@ -47,6 +53,8 @@ export function Channels() {
   const [params, setParams] = useSearchParams();
   const { state, invalid } = parseChannelsParams(params);
   const [open, setOpen] = useState<OpenConfirmation | null>(null);
+  // The one row whose name is being edited (#449); opening another drops the first draft.
+  const [editing, setEditing] = useState<string | null>(null);
   // A fresh object per message, so the same text twice still moves focus again.
   const [status, setStatus] = useState<{ text: string } | null>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -65,10 +73,31 @@ export function Channels() {
     setParams(next, { replace: true });
   }, [invalidKeys, params, setParams]);
 
+  // The URL moves before React renders it: the router applies a navigation in a
+  // transition, so a control changed again in that gap would start from a stale
+  // `state` and undo the first change (typing "Ti" in Sort by, a Tab to Order that
+  // lands before the control exists). `written` holds what the controls wrote and
+  // that this render has not shown yet; the next change starts from its newest entry.
+  const written = useRef<{ keys: string[]; state: ChannelsState } | null>(null);
+  const shown = params.toString();
+  useEffect(() => {
+    const pending = written.current;
+    if (pending === null) return;
+    // Caught up with the last write, or the URL went somewhere else (Back): drop it.
+    if (!pending.keys.includes(shown) || pending.keys.at(-1) === shown)
+      written.current = null;
+  }, [shown]);
+
   const go = (patch: Partial<ChannelsState>, replace = false) => {
     // A control change can hide the row that has a confirmation open.
     setOpen(null);
-    setParams(toChannelsSearchParams({ ...state, ...patch }), { replace });
+    const next = { ...(written.current?.state ?? state), ...patch };
+    const search = toChannelsSearchParams(next);
+    written.current = {
+      keys: [...(written.current?.keys ?? []), search.toString()],
+      state: next,
+    };
+    setParams(search, { replace });
   };
   const clearAll = () => go({ q: null, followed: null });
 
@@ -155,6 +184,9 @@ export function Channels() {
                     setOpen({ channelId: item.channel_id, kind })
                   }
                   onClose={() => setOpen(null)}
+                  editing={editing === item.channel_id}
+                  onEdit={() => setEditing(item.channel_id)}
+                  onEditClose={() => setEditing(null)}
                   onDone={(text) => {
                     setOpen(null);
                     setStatus({ text });
@@ -174,12 +206,18 @@ function ChannelRow({
   open,
   onOpen,
   onClose,
+  editing,
+  onEdit,
+  onEditClose,
   onDone,
 }: {
   item: ChannelItem;
   open: Confirmation | null;
   onOpen: (kind: Confirmation) => void;
   onClose: () => void;
+  editing: boolean;
+  onEdit: () => void;
+  onEditClose: () => void;
   onDone: (text: string) => void;
 }) {
   const channelId = item.channel_id;
@@ -190,6 +228,10 @@ function ChannelRow({
     onDone(channelDeletedNotice(deletedVideos)),
   );
   const follow = useRegisterChannel();
+  const rename = useRenameChannel(channelId);
+  const renameSentRef = useRef(false);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const restoreEditRef = useRef(false);
 
   // Set synchronously on click: isPending only turns true on a later render.
   const sentRef = useRef(false);
@@ -210,7 +252,16 @@ function ChannelRow({
     }
   }, [open]);
 
-  const busy = unfollow.isPending || del.isPending || follow.isPending;
+  // Cancel returns focus to "Edit name"; a save moves it to the status line instead.
+  useEffect(() => {
+    if (!editing && restoreEditRef.current) {
+      restoreEditRef.current = false;
+      editRef.current?.focus();
+    }
+  }, [editing]);
+
+  const busy =
+    unfollow.isPending || del.isPending || follow.isPending || rename.isPending;
 
   const openConfirm = (kind: Confirmation) => {
     unfollow.reset();
@@ -250,6 +301,37 @@ function ChannelRow({
     });
   };
 
+  const openEdit = () => {
+    rename.reset();
+    renameSentRef.current = false;
+    onEdit();
+  };
+
+  const cancelEdit = () => {
+    restoreEditRef.current = true;
+    rename.reset();
+    onEditClose();
+  };
+
+  // `null` resets the name. An unchanged name closes the form with no request.
+  const saveName = (name: string | null) => {
+    if (renameSentRef.current) return;
+    if (editing && name === item.custom_title) {
+      cancelEdit();
+      return;
+    }
+    renameSentRef.current = true;
+    rename.mutate(name, {
+      onSuccess: (renamed) => {
+        onEditClose();
+        onDone(renamedNotice(renamed));
+      },
+      onSettled: () => {
+        renameSentRef.current = false;
+      },
+    });
+  };
+
   const startFollow = () => {
     if (sentRef.current) return;
     sentRef.current = true;
@@ -269,12 +351,26 @@ function ChannelRow({
     <li className="card channel-row">
       <ChannelLogo channelId={channelId} hasLogo={item.has_logo} />
       <div className="channel-row__body">
-        <p className="channel-row__head">
-          <strong>{title}</strong>{" "}
-          <span className={item.active ? "badge badge--success" : "badge"}>
-            {item.active ? "Following" : "Not followed"}
-          </span>
-        </p>
+        <div className="channel-row__head">
+          {editing ? (
+            <RenameForm
+              item={item}
+              pending={rename.isPending}
+              onSave={saveName}
+              onCancel={cancelEdit}
+            />
+          ) : (
+            <>
+              <strong>{title}</strong>{" "}
+              <span className={item.active ? "badge badge--success" : "badge"}>
+                {item.active ? "Following" : "Not followed"}
+              </span>
+            </>
+          )}
+        </div>
+        {item.custom_title !== null && item.youtube_title !== null && (
+          <p className="muted">{`YouTube title: ${item.youtube_title}`}</p>
+        )}
         <p className="muted">{addedLine(item)}</p>
         <p className="muted">{youtubeLine(item)}</p>
         <div className="row">
@@ -305,6 +401,27 @@ function ChannelRow({
               onClick={startFollow}
             >
               {follow.isPending ? "Following…" : "Follow"}
+            </button>
+          )}
+          <button
+            ref={editRef}
+            className="btn"
+            type="button"
+            aria-label={`Edit name of ${title}`}
+            disabled={busy || editing}
+            onClick={openEdit}
+          >
+            Edit name
+          </button>
+          {item.custom_title !== null && (
+            <button
+              className="btn"
+              type="button"
+              aria-label={`Reset name of ${title}`}
+              disabled={busy}
+              onClick={() => saveName(null)}
+            >
+              Reset name
             </button>
           )}
           <button
@@ -380,6 +497,11 @@ function ChannelRow({
             {deleteChannelErrorMessage(del.error)}
           </p>
         )}
+        {rename.isError && (
+          <p className="alert alert--danger" role="alert">
+            {renameErrorMessage(rename.error)}
+          </p>
+        )}
         {follow.isError && (
           <p className="alert alert--danger" role="alert">
             {registerErrorMessage(follow.error)}
@@ -387,5 +509,78 @@ function ChannelRow({
         )}
       </div>
     </li>
+  );
+}
+
+/** The status line after a rename or a reset (#449), from the API's answer. */
+function renamedNotice(renamed: RenamedChannel): string {
+  if (renamed.custom_title !== null)
+    return `Renamed to ${renamed.custom_title}`;
+  return renamed.youtube_title === null
+    ? "Name reset"
+    : `Name reset to ${renamed.youtube_title}`;
+}
+
+// The inline edit of a channel's own name (#449). The draft lives here, so closing the
+// form discards it. Enter saves, Escape cancels, and nothing is sent while a save runs.
+function RenameForm({
+  item,
+  pending,
+  onSave,
+  onCancel,
+}: {
+  item: ChannelItem;
+  pending: boolean;
+  onSave: (name: string | null) => void;
+  onCancel: () => void;
+}) {
+  const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(item.custom_title ?? "");
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  return (
+    <form
+      className="filters"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (pending) return;
+        const trimmed = draft.trim();
+        onSave(trimmed === "" ? null : trimmed);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !pending) onCancel();
+      }}
+    >
+      <div className="field">
+        <label htmlFor={inputId}>Channel name</label>
+        <input
+          ref={inputRef}
+          id={inputId}
+          type="text"
+          className="input"
+          autoComplete="off"
+          maxLength={MAX_CHANNEL_NAME_CHARS}
+          placeholder={item.youtube_title ?? item.channel_id}
+          value={draft}
+          disabled={pending}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      </div>
+      <button type="submit" className="btn btn--primary" disabled={pending}>
+        Save
+      </button>
+      <button
+        type="button"
+        className="btn"
+        disabled={pending}
+        onClick={onCancel}
+      >
+        Cancel
+      </button>
+    </form>
   );
 }

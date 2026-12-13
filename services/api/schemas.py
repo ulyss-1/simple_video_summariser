@@ -31,6 +31,7 @@ from common.models import (
 )
 from common.progress import estimate_effort
 from common.repo.backfill_requests import BackfillRequestRow
+from common.repo.channels import ChannelDetail
 from common.repo.jobs import JobRow
 from common.repo.planner_runs import PlannerTaskRun
 from common.repo.search import SearchPage as RepoSearchPage
@@ -171,7 +172,9 @@ class DeletedVideoList(BaseModel):
 
 class ChannelItem(BaseModel):
     channel_id: str
-    title: str | None
+    title: str | None  # the display name: custom name, else YouTube title (#449)
+    youtube_title: str | None
+    custom_title: str | None
     active: bool
     video_count: int
     added_at: UtcDatetime
@@ -183,7 +186,9 @@ class ChannelItem(BaseModel):
 
 class ChannelDetailOut(BaseModel):
     channel_id: str
-    title: str | None
+    title: str | None  # the display name: custom name, else YouTube title (#449)
+    youtube_title: str | None
+    custom_title: str | None
     active: bool
     monitor_from: UtcDatetime
     added_at: UtcDatetime
@@ -232,12 +237,27 @@ def ops_planner_runs(runs: list[PlannerTaskRun]) -> PlannerRunsOut:
     )
 
 
+def channel_detail_out(channel: ChannelDetail) -> ChannelDetailOut:
+    return ChannelDetailOut(
+        channel_id=channel.channel_id,
+        title=channel.title,
+        youtube_title=channel.youtube_title,
+        custom_title=channel.custom_title,
+        active=channel.active,
+        monitor_from=channel.monitor_from,
+        added_at=channel.added_at,
+        video_count=channel.video_count,
+    )
+
+
 def channel_list(page: ChannelPage, *, offset: int, limit: int) -> ChannelList:
     return ChannelList(
         items=[
             ChannelItem(
                 channel_id=c.channel_id,
                 title=c.title,
+                youtube_title=c.youtube_title,
+                custom_title=c.custom_title,
                 active=c.active,
                 video_count=c.video_count,
                 added_at=c.added_at,

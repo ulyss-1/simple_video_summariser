@@ -35,8 +35,8 @@ const json = (body: unknown, status = 200) =>
 
 const channelList = {
   items: [
-    { channel_id: UC, title: 'Alpha', active: true, video_count: 2, added_at: '2026-09-01T00:00:00Z', decoded_count: 0, has_logo: false, youtube_video_count: null, youtube_checked_at: null },
-    { channel_id: UD, title: null, active: true, video_count: 0, added_at: '2026-09-01T00:00:00Z', decoded_count: 0, has_logo: false, youtube_video_count: null, youtube_checked_at: null },
+    { channel_id: UC, title: 'Alpha', active: true, video_count: 2, added_at: '2026-09-01T00:00:00Z', decoded_count: 0, youtube_title: null, custom_title: null, has_logo: false, youtube_video_count: null, youtube_checked_at: null },
+    { channel_id: UD, title: null, active: true, video_count: 0, added_at: '2026-09-01T00:00:00Z', decoded_count: 0, youtube_title: null, custom_title: null, has_logo: false, youtube_video_count: null, youtube_checked_at: null },
   ],
   total: 2,
   limit: 200,

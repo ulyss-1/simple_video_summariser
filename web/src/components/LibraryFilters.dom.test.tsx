@@ -25,6 +25,8 @@ function channelsFetch() {
             items: ids.map((channel_id, i) => ({
               channel_id,
               title: `Chan ${i}`,
+              youtube_title: `Chan ${i}`,
+              custom_title: null,
               video_count: 1,
               active: true,
               added_at: "2026-09-01T00:00:00Z",

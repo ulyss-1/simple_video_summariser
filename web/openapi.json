@@ -1461,6 +1461,17 @@
             "title": "Channel Id",
             "type": "string"
           },
+          "custom_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Title"
+          },
           "monitor_from": {
             "format": "date-time",
             "title": "Monitor From",
@@ -1480,11 +1491,24 @@
           "video_count": {
             "title": "Video Count",
             "type": "integer"
+          },
+          "youtube_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Youtube Title"
           }
         },
         "required": [
           "channel_id",
           "title",
+          "youtube_title",
+          "custom_title",
           "active",
           "monitor_from",
           "added_at",
@@ -1507,6 +1531,17 @@
           "channel_id": {
             "title": "Channel Id",
             "type": "string"
+          },
+          "custom_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Title"
           },
           "decoded_count": {
             "title": "Decoded Count",
@@ -1543,6 +1578,17 @@
             ],
             "title": "Youtube Checked At"
           },
+          "youtube_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Youtube Title"
+          },
           "youtube_video_count": {
             "anyOf": [
               {
@@ -1558,6 +1604,8 @@
         "required": [
           "channel_id",
           "title",
+          "youtube_title",
+          "custom_title",
           "active",
           "video_count",
           "added_at",
@@ -2743,6 +2791,28 @@
         "title": "QuoteOut",
         "type": "object"
       },
+      "RenameChannelRequest": {
+        "additionalProperties": false,
+        "description": "``{\"custom_title\": <string or null>}``; the length cap is checked in the route.",
+        "properties": {
+          "custom_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Title"
+          }
+        },
+        "required": [
+          "custom_title"
+        ],
+        "title": "RenameChannelRequest",
+        "type": "object"
+      },
       "RetryBody": {
         "description": "``POST /ops/jobs/{id}/retry`` body: an empty object ``{}`` (#54/#44, #202).",
         "properties": {},
@@ -3852,6 +3922,53 @@
           }
         },
         "summary": "Get Channel Detail"
+      },
+      "patch": {
+        "description": "Give a channel a name of its own, or reset it with null or a blank (#449).\n\nThe name replaces the YouTube title wherever a channel name is shown;\n``channels.title`` is never touched. One ``UPDATE ... RETURNING``, never an\nupsert, so a channel deleted at the same moment answers 404 and stays deleted.\nThe answer is the same object as ``GET /channels/{id}``.",
+        "operationId": "patch_channel_channels__channel_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameChannelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown channel"
+          },
+          "415": {
+            "description": "The body is not JSON"
+          },
+          "422": {
+            "description": "Malformed channel ID or name"
+          }
+        },
+        "summary": "Patch Channel"
       }
     },
     "/channels/{channel_id}/backfill": {

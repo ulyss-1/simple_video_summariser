@@ -54,7 +54,16 @@ export interface paths {
         delete: operations["delete_stored_channel_channels__channel_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Patch Channel
+         * @description Give a channel a name of its own, or reset it with null or a blank (#449).
+         *
+         *     The name replaces the YouTube title wherever a channel name is shown;
+         *     ``channels.title`` is never touched. One ``UPDATE ... RETURNING``, never an
+         *     upsert, so a channel deleted at the same moment answers 404 and stays deleted.
+         *     The answer is the same object as ``GET /channels/{id}``.
+         */
+        patch: operations["patch_channel_channels__channel_id__patch"];
         trace?: never;
     };
     "/channels/{channel_id}/backfill": {
@@ -1292,6 +1301,8 @@ export interface components {
             added_at: string;
             /** Channel Id */
             channel_id: string;
+            /** Custom Title */
+            custom_title: string | null;
             /**
              * Monitor From
              * Format: date-time
@@ -1301,6 +1312,8 @@ export interface components {
             title: string | null;
             /** Video Count */
             video_count: number;
+            /** Youtube Title */
+            youtube_title: string | null;
         };
         /** ChannelItem */
         ChannelItem: {
@@ -1313,6 +1326,8 @@ export interface components {
             added_at: string;
             /** Channel Id */
             channel_id: string;
+            /** Custom Title */
+            custom_title: string | null;
             /** Decoded Count */
             decoded_count: number;
             /** Has Logo */
@@ -1323,6 +1338,8 @@ export interface components {
             video_count: number;
             /** Youtube Checked At */
             youtube_checked_at: string | null;
+            /** Youtube Title */
+            youtube_title: string | null;
             /** Youtube Video Count */
             youtube_video_count: number | null;
         };
@@ -1672,6 +1689,14 @@ export interface components {
             start_sec: number | null;
             /** Text */
             text: string;
+        };
+        /**
+         * RenameChannelRequest
+         * @description ``{"custom_title": <string or null>}``; the length cap is checked in the route.
+         */
+        RenameChannelRequest: {
+            /** Custom Title */
+            custom_title: string | null;
         };
         /**
          * RetryBody
@@ -2071,6 +2096,53 @@ export interface operations {
                 content?: never;
             };
             /** @description Malformed channel ID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_channel_channels__channel_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameChannelRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelDetailOut"];
+                };
+            };
+            /** @description Unknown channel */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed channel ID or name */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -62,8 +62,8 @@ def test_the_list_gives_the_new_fields_and_the_never_checked_defaults(
 
     alpha, bravo = body["items"]
     assert set(alpha) == {
-        "channel_id", "title", "active", "video_count", "added_at", "decoded_count",
-        "youtube_video_count", "youtube_checked_at", "has_logo",
+        "channel_id", "title", "youtube_title", "custom_title", "active", "video_count",
+        "added_at", "decoded_count", "youtube_video_count", "youtube_checked_at", "has_logo",
     }  # fmt: skip
     assert (alpha["video_count"], alpha["decoded_count"]) == (3, 1)
     assert (alpha["youtube_video_count"], alpha["has_logo"]) == (455, True)
@@ -102,7 +102,10 @@ def test_the_get_channel_detail_keeps_its_shape(
 
     body = api.get(f"/channels/{A}").json()
 
-    assert set(body) == {"channel_id", "title", "active", "monitor_from", "added_at", "video_count"}
+    assert set(body) == {
+        "channel_id", "title", "youtube_title", "custom_title", "active", "monitor_from",
+        "added_at", "video_count",
+    }  # fmt: skip
 
 
 def test_the_logo_is_served_with_its_type_cache_and_nosniff_headers(

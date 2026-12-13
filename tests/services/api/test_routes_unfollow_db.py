@@ -303,6 +303,8 @@ def test_get_channel_returns_state_and_video_count_for_an_unfollowed_channel(
     assert body == {
         "channel_id": CHANNEL,
         "title": "Followed",
+        "youtube_title": "Followed",
+        "custom_title": None,
         "active": False,
         "monitor_from": "2026-03-01T12:00:00Z",
         "added_at": body["added_at"],

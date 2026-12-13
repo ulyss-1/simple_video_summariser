@@ -455,14 +455,7 @@ def get_channel_detail(channel_id: BackfillChannelId, conn: ReadConn) -> schemas
     channel = get_channel(conn, channel_id)
     if channel is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, CHANNEL_NOT_FOUND)
-    return schemas.ChannelDetailOut(
-        channel_id=channel.channel_id,
-        title=channel.title,
-        active=channel.active,
-        monitor_from=channel.monitor_from,
-        added_at=channel.added_at,
-        video_count=channel.video_count,
-    )
+    return schemas.channel_detail_out(channel)
 
 
 @router.get(

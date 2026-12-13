@@ -16,6 +16,8 @@ function isChannelItem(v: unknown): v is ChannelItem {
     typeof o.channel_id === "string" &&
     parseChannelId(o.channel_id) !== null &&
     nullableString(o.title) &&
+    nullableString(o.youtube_title) &&
+    nullableString(o.custom_title) &&
     typeof o.active === "boolean" &&
     typeof o.added_at === "string" &&
     count(o.video_count) &&
