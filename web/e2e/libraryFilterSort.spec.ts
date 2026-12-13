@@ -5,6 +5,8 @@ import { expect, test } from "./fixtures/offline.ts";
 const channels = Array.from({ length: 30 }, (_, i) => ({
   channel_id: "UC" + String(i).padStart(2, "0").repeat(11),
   title: `Channel ${String(i + 1).padStart(2, "0")}`,
+  youtube_title: `Channel ${String(i + 1).padStart(2, "0")}`,
+  custom_title: null,
   video_count: 2,
   active: true,
   added_at: "2026-09-01T00:00:00Z",
@@ -93,7 +95,9 @@ test("ticks two channels and a status, reloads, and sorts by Title with the keyb
   await expect(
     page.getByRole("checkbox", { name: "Channel 05", exact: true }),
   ).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: "Failed", exact: true })).toBeChecked();
+  await expect(
+    page.getByRole("checkbox", { name: "Failed", exact: true }),
+  ).toBeChecked();
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Sort by Title ascending" }).focus();
