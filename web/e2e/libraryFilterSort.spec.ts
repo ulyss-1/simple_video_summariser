@@ -7,6 +7,11 @@ const channels = Array.from({ length: 30 }, (_, i) => ({
   title: `Channel ${String(i + 1).padStart(2, "0")}`,
   video_count: 2,
   active: true,
+  added_at: "2026-09-01T00:00:00Z",
+  decoded_count: 0,
+  has_logo: false,
+  youtube_video_count: null,
+  youtube_checked_at: null,
 }));
 
 const video = (
