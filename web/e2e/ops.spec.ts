@@ -75,15 +75,20 @@ async function box(l: Locator) {
 /** One line of text: the label's Range has a single client rect and the button is one line tall. */
 async function expectOneLine(l: Locator) {
   await expect(l).toBeVisible();
-  const b = await box(l);
-  expect(b.height).toBeLessThanOrEqual(44.5);
-  expect(b.width).toBeGreaterThanOrEqual(44);
-  const rects = await l.evaluate((el) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    return range.getClientRects().length;
-  });
-  expect(rects).toBe(1);
+  await expect
+    .poll(() =>
+      l.evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return {
+          tall: b.height <= 44.5,
+          wide: b.width >= 44,
+          lines: range.getClientRects().length,
+        };
+      }),
+    )
+    .toEqual({ tall: true, wide: true, lines: 1 });
 }
 
 /** The page has no sideways scroll; polled, so a layout that settles late is waited for. */
@@ -144,13 +149,18 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(region.getByRole("listitem")).toHaveCount(0);
 
       await expect(table.getByRole("columnheader")).toHaveText(HEADERS);
-      const actionsX = (
-        await box(table.getByRole("columnheader", { name: "Actions" }))
-      ).x;
-      const errorX = (
-        await box(table.getByRole("columnheader", { name: "Last error" }))
-      ).x;
-      expect(actionsX).toBeLessThan(errorX);
+      // Actions is left of Last error (one polled reading).
+      await expect
+        .poll(async () => {
+          const actions = await box(
+            table.getByRole("columnheader", { name: "Actions" }),
+          );
+          const error = await box(
+            table.getByRole("columnheader", { name: "Last error" }),
+          );
+          return actions.x < error.x;
+        })
+        .toBe(true);
 
       const retry = table.getByRole("button", { name: "Retry", exact: true });
       await expectOneLine(retry);
@@ -167,13 +177,12 @@ for (const scheme of ["light", "dark"] as const) {
         table.getByRole("button", { name: "Cancel", exact: true }),
       );
       await expectNoPageScroll(page);
-      // The table scrolls inside its own region (the table is wider than the
-      // page content at both widths; #465 covers Actions being off-screen).
-      if (width === 640) {
-        await expect
-          .poll(() => region.evaluate((el) => el.scrollWidth > el.clientWidth))
-          .toBe(true);
-      }
+      // The table is wider than the region at both widths, so the region
+      // scrolls inside itself while the page does not (#465 covers Actions
+      // being off-screen there).
+      await expect
+        .poll(() => region.evaluate((el) => el.scrollWidth > el.clientWidth))
+        .toBe(true);
     });
   }
 }
