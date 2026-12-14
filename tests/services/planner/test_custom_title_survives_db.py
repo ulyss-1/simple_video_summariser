@@ -1,12 +1,15 @@
 """Every writer of ``channels.title`` leaves the owner's ``custom_title`` alone (#449).
 
-No planner path refreshes ``channels.title`` today besides filling a NULL; this pins the
-contract so a later title-refresh task (#456) must write only ``title``. Needs Postgres.
-Two channels at most, one video.
+The title refresh (#456) now exists in ``record_channel_info`` and ``run_channel_info``;
+besides it and the fill of a NULL, no path writes ``channels.title``. This pins that each
+writes only ``title`` and that ``rename_channel`` is the only writer of ``custom_title``.
+Needs Postgres. Two channels at most, one video.
 """
 
 from __future__ import annotations
 
+import pathlib
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,7 +18,13 @@ import pytest
 from pydantic import SecretStr
 
 from common.config import Settings
-from common.models import CatalogEntry, ChannelCatalog, FeedEntry, VideoMeta
+from common.models import (
+    CatalogEntry,
+    ChannelCatalog,
+    ChannelInfo,
+    FeedEntry,
+    VideoMeta,
+)
 from common.queue import PostgresQueue
 from common.repo.channels import (
     add_channel,
@@ -27,6 +36,7 @@ from common.repo.channels import (
     register_channel,
 )
 from common.repo.videos import upsert_video
+from services.planner.channel_info import run_channel_info
 from services.planner.poll import poll_channels
 from services.planner.reconcile import reconcile_channels
 
@@ -107,6 +117,58 @@ def test_record_channel_info_keeps_the_custom_name(db: psycopg.Connection[Any]) 
     assert record_channel_info(db, CH, now=NOW, logo=None, video_count=7)
 
     assert _stored(db) == (None, MINE, MINE)
+
+
+def test_record_channel_info_refreshes_the_title_and_keeps_the_custom_name(
+    db: psycopg.Connection[Any],
+) -> None:
+    assert record_channel_info(db, CH, now=NOW, logo=None, video_count=7, title="New Name")
+
+    assert _stored(db) == ("New Name", MINE, MINE)
+
+
+class _Source:
+    def fetch(self, channel_id: str) -> ChannelInfo:
+        return ChannelInfo(None, None, "Renamed")
+
+
+def test_run_channel_info_refreshes_the_title_beneath_the_custom_name(
+    db: psycopg.Connection[Any],
+) -> None:
+    db.execute("UPDATE channels SET title = 'Old' WHERE channel_id = %s", (CH,))
+
+    assert run_channel_info(db, _Source(), now=lambda: NOW) == 1
+
+    assert _stored(db) == ("Renamed", MINE, MINE)
+
+
+def test_run_channel_info_without_a_custom_name_shows_the_new_title(
+    db: psycopg.Connection[Any],
+) -> None:
+    db.execute("UPDATE channels SET title = 'Old', custom_title = NULL WHERE channel_id = %s", (CH,))
+
+    run_channel_info(db, _Source(), now=lambda: NOW)
+
+    assert _stored(db) == ("Renamed", None, "Renamed")
+
+
+def test_rename_channel_is_the_only_statement_that_assigns_custom_title() -> None:
+    root = pathlib.Path(__file__).resolve().parents[3]
+    # `SET ... custom_title =` inside one string literal, or an INSERT naming the column
+    writes = re.compile(
+        r"\bSET\b[^\"']*?\bcustom_title\s*=|INSERT\s+INTO\s+channels\s*\([^)]*custom_title",
+        re.IGNORECASE,
+    )
+    hits = [
+        path.relative_to(root).as_posix()
+        for folder in ("common", "services")
+        for path in sorted((root / folder).rglob("*.py"))
+        if writes.search(path.read_text(encoding="utf-8"))
+    ]
+    assert hits == ["common/repo/channels.py"]
+    channels_src = (root / "common/repo/channels.py").read_text(encoding="utf-8")
+    assert len(writes.findall(channels_src)) == 1
+    assert writes.search(channels_src[channels_src.index("def rename_channel") :]) is not None
 
 
 def test_record_poll_and_poll_channels_keep_the_custom_name(db: psycopg.Connection[Any]) -> None:

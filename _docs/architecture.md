@@ -462,9 +462,10 @@ run: at most 500 new videos, fewer while 1000 backfill `ingest` jobs are pending
 videos YouTube lists. The planner task `channel_info` (every `CHANNEL_INFO_INTERVAL_SEC`,
 advisory lock `(LOCK_NAMESPACE, 11)`) takes active channels whose `info_attempted_at` is
 NULL or over a day old, never-attempted first then oldest, at most 10 per run and none
-after a 90 s budget, and reads two things with no transaction open: the avatar from the
+after a 90 s budget, and reads three things with no transaction open: the avatar from the
 channel tab (`https://www.youtube.com/channel/<id>`, thumbnail `avatar_uncropped`, size
-rewritten to `=s176`) and the count from the uploads playlist (the same `list_uploads`
+rewritten to `=s176`), the channel name from the same response (its `channel` key, as the
+resolver reads it, not `title` or `uploader`; #456) and the count from the uploads playlist (the same `list_uploads`
 call the backfill uses; `REMOVED` is "unknown", never 0). The channel tab's own
 `playlist_count` is not the video count. The logo is fetched with `urllib` from
 `yt3.googleusercontent.com` only, `https` only, with no redirect, at most 100 KB, only
@@ -474,6 +475,16 @@ serves it from `GET /channels/{id}/logo`. A failed part keeps its old value; one
 always fails is tried once a day. `POST /channels` makes no such call: a new channel is
 filled by the planner within one interval. The planner never writes `channels.custom_title` (#449): it
 is the owner's name, and a refresh of the YouTube title writes `title` only.
+
+The name (#456) is stripped, NUL-free and at most 200 characters; a blank, missing or
+non-string `channel` keeps the stored `title`, as does a failed tab call or a tab naming
+a different channel ID (the whole tab is ignored). A changed name overwrites `title` in
+the same `UPDATE`, whose locking CTE also returns the old value; a NULL `title` is filled
+(`fill_channel_title` stays fill-only, so `POST /channels` can never overwrite a refreshed
+name). An unfollowed channel is not refreshed and keeps its last known title. Exactly when
+`title` changes one INFO line `channel_info.title_changed` (`channel_id`, `old_title`,
+`new_title`, never `custom_title`) is logged. A rename on YouTube shows within about a day
+(`CHANNEL_INFO_INTERVAL_SEC` adds no new setting) plus the channel's turn in the queue.
 
 **Channel catalog (#242).** A user can browse a registered channel's uploads and
 queue a hand-picked subset. Browsing must not make a video "known", so the flat
@@ -633,7 +644,7 @@ costs hours of CPU, so it gets one second chance, not three.
 
 CREATE TABLE channels (
     channel_id    TEXT PRIMARY KEY,
-    title         TEXT,
+    title         TEXT,                                -- the YouTube name; filled when NULL, then refreshed by channel_info when YouTube renames the channel (#456)
     active        BOOLEAN     NOT NULL DEFAULT true,
     monitor_from  TIMESTAMPTZ NOT NULL DEFAULT now(),  -- D9b forward-only cutoff
     last_polled   TIMESTAMPTZ,
@@ -648,7 +659,7 @@ CREATE TABLE channels (
     logo_fetched_at TIMESTAMPTZ,
     youtube_video_count INTEGER,                       -- videos YouTube listed at the last check; NULL = never read (#446)
     youtube_checked_at TIMESTAMPTZ,                    -- NULL iff youtube_video_count IS NULL
-    custom_title  TEXT,                                -- owner's name; display = COALESCE(custom_title, title); only the rename endpoint writes it (#449, migration 0028)
+    custom_title  TEXT,                                -- owner's name; display = COALESCE(custom_title, title); only the rename endpoint writes it, the #456 title refresh never does (#449, migration 0028)
     info_attempted_at TIMESTAMPTZ,                     -- last logo/count attempt, success or failure; drives the once-a-day rule (#446)
     CHECK (poll_failures >= 0),
     CHECK ((poll_failures = 0) = (poll_failing_since IS NULL)),
@@ -1602,7 +1613,7 @@ than reading `os.environ` directly.
 | `RECONCILE_INTERVAL_SEC` | `21600` | planner: how often each active channel's newest uploads are checked against the RSS feed for videos it dropped (#93) |
 | `BACKFILL_INTERVAL_SEC` | `60` | planner: how often the `channel_backfill` task takes one bounded slice of the oldest pending backfill request (#115) |
 | `CATALOG_ENRICH_INTERVAL_SEC` / `CATALOG_ENRICH_BATCH_SIZE` | `30` / `10` | planner: how often the `catalog_enrichment` task runs and how many channel catalog rows (one yt-dlp call each) it enriches per run (#242) |
-| `CHANNEL_INFO_INTERVAL_SEC` | `300` | planner: how often the `channel_info` task fills and refreshes channel logos and YouTube video counts (#446); each channel is attempted at most once a day |
+| `CHANNEL_INFO_INTERVAL_SEC` | `300` | planner: how often the `channel_info` task fills and refreshes channel logos, YouTube video counts and YouTube titles (#446, #456); each channel is attempted at most once a day |
 | `UPCOMING_MAX_WAIT_DAYS` | `14` | transcriber: ingest reschedules a premiere or live stream until it is available, and dead-letters it this many days after discovery (#65) |
 | `CANCELLED_JOB_RETENTION_DAYS` | `7` | planner: the `reap` task deletes a `dead` / `CANCELLED` job of a deleted video (tombstone, no `videos` row) this many days after it finished (#327); its returned count includes them |
 | `HEARTBEAT_SEC` / `REAP_AFTER_SEC` | `60` / `300` | workers, planner |

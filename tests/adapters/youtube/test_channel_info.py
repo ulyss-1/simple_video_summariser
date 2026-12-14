@@ -174,3 +174,74 @@ def test_a_bad_channel_id_is_rejected_before_any_call() -> None:
         adapter(runner).fetch("not-a-channel")
 
     assert runner.calls == []
+
+
+# --- the channel name from the same tab response (#456) ---
+
+
+def tab_with(**fields: Any) -> str:
+    return json.dumps({"id": CHANNEL, "thumbnails": [], **fields})
+
+
+def test_the_recorded_channel_tab_gives_the_recorded_name_not_the_suffixed_title() -> None:
+    runner = FakeRunner(completed(fixture("channel_tab")), completed(fixture("uploads")))
+
+    info = adapter(runner).fetch(CHANNEL)
+
+    assert info.title == "Joseph Carlson"  # the tab's own "title" is "Joseph Carlson - Videos"
+    assert len(runner.calls) == 2  # the name needs no third call
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},  # missing
+        {"channel": None},
+        {"channel": 5},
+        {"channel": ""},
+        {"channel": "   "},
+        {"channel": "\x00\x00"},
+        {"channel": "Name", "channel_id": "UC" + "z" * 22},  # tab names another channel
+        {"channel": "Name", "id": "UC" + "z" * 22},
+    ],
+)
+def test_a_name_that_does_not_validate_is_unknown_and_the_count_survives(
+    fields: dict[str, Any],
+) -> None:
+    tab_json = json.dumps({"thumbnails": [], **fields})
+    runner = FakeRunner(completed(tab_json), completed(fixture("uploads")))
+
+    info = adapter(runner).fetch(CHANNEL)
+
+    assert (info.title, info.video_count) == (None, 455)
+
+
+def test_a_name_is_stripped_cut_to_200_and_freed_of_nul() -> None:
+    def title_of(name: str) -> str | None:
+        runner = FakeRunner(completed(tab_with(channel=name)), completed(fixture("uploads")))
+        return adapter(runner).fetch(CHANNEL).title  # type: ignore[no-any-return]
+
+    assert title_of("  Name \n") == "Name"
+    assert title_of("Na\x00me") == "Name"
+    assert title_of("x" * 300) == "x" * 200
+
+
+@pytest.mark.parametrize(
+    "tab_out", [completed(stderr="ERROR: boom", returncode=1), completed("nope")]
+)
+def test_a_failing_or_non_json_tab_gives_no_name_and_keeps_the_count(tab_out: Any) -> None:
+    runner = FakeRunner(tab_out, completed(fixture("uploads")))
+
+    info = adapter(runner).fetch(CHANNEL)
+
+    assert (info.title, info.video_count) == (None, 455)
+
+
+def test_a_failing_logo_or_uploads_call_still_returns_the_name() -> None:
+    runner = FakeRunner(completed(fixture("channel_tab")), completed(fixture("uploads")))
+    assert adapter(runner, logo=ToolFailureError("x")).fetch(CHANNEL).title == "Joseph Carlson"
+
+    runner = FakeRunner(
+        completed(fixture("channel_tab")), completed(stderr="ERROR: boom", returncode=1)
+    )
+    assert adapter(runner).fetch(CHANNEL).title == "Joseph Carlson"

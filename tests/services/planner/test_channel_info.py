@@ -232,6 +232,99 @@ def test_a_channel_deleted_during_the_fetch_is_not_recreated(db: psycopg.Connect
     assert db.execute("SELECT count(*) FROM channels").fetchone() == (0,)
 
 
+def _title(db: psycopg.Connection[Any], cid: str) -> str | None:
+    row = db.execute("SELECT title FROM channels WHERE channel_id = %s", (cid,)).fetchone()
+    assert row is not None
+    return row[0]  # type: ignore[no-any-return]
+
+
+def test_a_new_title_updates_the_channel_and_a_second_tick_does_not_fetch_again(
+    db: psycopg.Connection[Any],
+) -> None:
+    source = FakeSource({A: ChannelInfo(LOGO, 10, "Renamed")})
+
+    _run(db, source, max_age_sec=DAY)
+    assert _title(db, A) == "Renamed"
+    assert _title(db, B) == B[:4]  # no title from the source: kept
+
+    source.by_id = {A: ChannelInfo(LOGO, 10, "Renamed again")}
+    _run(db, source, max_age_sec=DAY)
+
+    assert source.fetched.count(A) == 1
+    assert _title(db, A) == "Renamed"
+
+
+def test_an_unknown_title_keeps_the_stored_one_and_still_stamps_the_attempt(
+    db: psycopg.Connection[Any],
+) -> None:
+    _run(db, FakeSource({A: ChannelInfo(LOGO, 10, None)}))
+
+    assert _title(db, A) == A[:4]
+    assert _row(db, A)[3] == NOW
+
+
+def test_a_source_that_raises_keeps_that_title_and_the_next_channel_still_updates(
+    db: psycopg.Connection[Any],
+) -> None:
+    source = FakeSource({A: RuntimeError("boom"), B: ChannelInfo(None, None, "Bee")})
+
+    _run(db, source)
+
+    assert _title(db, A) == A[:4]
+    assert _title(db, B) == "Bee"
+
+
+def test_an_inactive_channels_title_is_not_changed_and_never_fetched(
+    db: psycopg.Connection[Any],
+) -> None:
+    db.execute("DELETE FROM channels WHERE channel_id <> %s", (A,))
+    db.execute("UPDATE channels SET active = false WHERE channel_id = %s", (A,))
+    source = FakeSource({A: ChannelInfo(LOGO, 10, "Renamed")})
+
+    assert _run(db, source) == 0
+
+    assert source.fetched == []
+    assert _title(db, A) == A[:4]
+
+
+def test_a_changed_title_logs_once_with_both_names_and_never_the_custom_name(
+    db: psycopg.Connection[Any],
+) -> None:
+    db.execute("UPDATE channels SET custom_title = 'Secret Mine' WHERE channel_id = %s", (A,))
+    db.execute("UPDATE channels SET title = 'Same' WHERE channel_id = %s", (B,))
+    source = FakeSource(
+        {A: ChannelInfo(LOGO, 10, "Renamed"), B: ChannelInfo(LOGO, 10, "Same")}  # C: unknown
+    )
+
+    with capture_logs() as logs:
+        _run(db, source)
+
+    changed = [e for e in logs if e["event"] == "channel_info.title_changed"]
+    assert [(e["channel_id"], e["old_title"], e["new_title"]) for e in changed] == [
+        (A, A[:4], "Renamed")
+    ]
+    assert [e for e in logs if e["event"] == "channel_info"] == [
+        {"event": "channel_info", "attempted": 3, "log_level": "info"}
+    ]
+    assert "Secret Mine" not in str(logs)
+
+
+def test_the_title_is_written_with_no_extra_query_between_the_fetch_and_the_write(
+    db: psycopg.Connection[Any],
+) -> None:
+    statuses: list[TransactionStatus] = []
+
+    class Watching(FakeSource):
+        def fetch(self, channel_id: str) -> ChannelInfo:
+            statuses.append(db.info.transaction_status)
+            return ChannelInfo(LOGO, 10, "New " + channel_id[2:4])
+
+    _run(db, Watching())
+
+    assert statuses == [TransactionStatus.IDLE] * 3
+    assert _title(db, A) == "New aa"
+
+
 def test_the_task_is_registered_with_its_own_lock_and_interval() -> None:
     from common.config import Settings
     from services.planner import main as planner_main
