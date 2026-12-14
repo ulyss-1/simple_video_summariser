@@ -1588,16 +1588,16 @@ than reading `os.environ` directly.
 | `SWEEP_MAX_USD_ANTHROPIC` | `2.50` | planner: cumulative per-`PROMPT_VERSION` USD budget of re-analysis sweep jobs while `SUMMARIZER=anthropic` (#153); finite and `>= 0`, `0` = none; not read for ollama or free, so dormant under `SUMMARIZER=free` |
 | `CHUNK_SEC` | `900` | transcriber, analyzer |
 | `OVERLAP_SEC` | `60` | transcriber, analyzer |
-| `WHISPER_MODEL` | `large-v3` | transcriber |
-| `WHISPER_COMPUTE` | `int8` | transcriber |
+| `WHISPER_MODEL` | `large-v3` | transcriber, api (its ops and estimate routes look up the transcriber's model, #433) |
+| `WHISPER_COMPUTE` | `int8` | transcriber, api (same, #433) |
 | `WHISPER_THREADS` | `0` (auto) | transcriber |
 | `STT_ENGINE_EN` | `whisper` | transcriber: speech-to-text engine for videos known to be English, `whisper` / `cohere-nano` / `cohere-2b` (section 7.2, #442) |
-| `PREFER_WHISPER` | `0` | transcriber: explicit override, `1` ignores YouTube captions and sends every video to Whisper (startup WARNING; not for production, #416) |
-| `AUTO_CAPTION_FALLBACK` | `1` | transcriber, planner: auto-generated English captions are allowed when there is no manual track (#416) |
+| `PREFER_WHISPER` | `0` | transcriber, planner, api (all read it; compose.yml's shared `x-backend-env` passes it, #433): explicit override, `1` ignores YouTube captions and sends every video to Whisper (startup WARNING; not for production, #416) |
+| `AUTO_CAPTION_FALLBACK` | `1` | transcriber, planner, api (shared `x-backend-env`, #433): auto-generated English captions are allowed when there is no manual track (#416) |
 | `CAPTIONS_CHECK_TIMEOUT_SEC` | `30` (5..120) | transcriber: hard wall-clock cap on the caption download step of ingest; a 429, an error or no answer within it sends the video to Whisper at once (#416) |
 | `SKIP_SHORTS` | `0` | planner (poll), transcriber (ingest): `1` records YouTube Shorts found by RSS polling or backfill as `unavailable = 'short'` and never processes them; `0` (default, owner decision on #80) includes them. Never applies to `adhoc` submissions. A global flag for now; the owner intends to promote it to a per-channel choice once per-channel settings exist (§7.1, Shorts policy) |
 | `AUDIO_KEEP` / `AUDIO_TTL_DAYS` / `AUDIO_MAX_GB` | `1` / `30` / `20` | transcriber, planner |
-| `AUDIO_MIN_FREE_GB` / `AUDIO_MIN_FREE_PCT` | `2` / `5` | planner: free-space floor on the `AUDIO_DIR` volume (#105). When free space is below the larger of the two, audio retention evicts the oldest audio beyond what `AUDIO_MAX_GB` would, never a running job's. `0` for either disables that half; `AUDIO_MAX_GB` and `AUDIO_MIN_FREE_GB` are finite floats (`inf`/`NaN`/negative fail at startup, #197); `AUDIO_MIN_FREE_PCT` is `0 <= x < 100`. A floor at or above the volume size evicts nothing and logs `planner.audio_retention.free_space_floor_invalid` |
+| `AUDIO_MIN_FREE_GB` / `AUDIO_MIN_FREE_PCT` | `2` / `5` | planner and transcriber (compose passes both to both, #433): free-space floor on the `AUDIO_DIR` volume (#105). When free space is below the larger of the two, audio retention evicts the oldest audio beyond what `AUDIO_MAX_GB` would, never a running job's. `0` for either disables that half; `AUDIO_MAX_GB` and `AUDIO_MIN_FREE_GB` are finite floats (`inf`/`NaN`/negative fail at startup, #197); `AUDIO_MIN_FREE_PCT` is `0 <= x < 100`. A floor at or above the volume size evicts nothing and logs `planner.audio_retention.free_space_floor_invalid` |
 | `POLL_INTERVAL_SEC` | `3600` | planner |
 | `RECONCILE_INTERVAL_SEC` | `21600` | planner: how often each active channel's newest uploads are checked against the RSS feed for videos it dropped (#93) |
 | `BACKFILL_INTERVAL_SEC` | `60` | planner: how often the `channel_backfill` task takes one bounded slice of the oldest pending backfill request (#115) |
@@ -1608,7 +1608,7 @@ than reading `os.environ` directly.
 | `HEARTBEAT_SEC` / `REAP_AFTER_SEC` | `60` / `300` | workers, planner |
 | `CANCEL_OVERDUE_SEC` | derived, not a variable | `3 * CANCEL_POLL_SEC + 15` (30 s at the default), a property of settings in `common/config.py`; never read from the environment. Always below `REAP_AFTER_SEC` because `CANCEL_POLL_SEC <= HEARTBEAT_SEC <= REAP_AFTER_SEC / 2`. Drives `cancel_overdue` in the API (#411) |
 | `CANCEL_POLL_SEC` | `5` | workers: how often a running job's cancel flag is read (never written) so a user cancel is noticed in seconds; rejected when above `HEARTBEAT_SEC` (#395) |
-| `MAX_ATTEMPTS_TRANSCRIBE` | `2` | transcriber |
+| `MAX_ATTEMPTS_TRANSCRIBE` | `2` | transcriber, api (ops statistics) |
 | `INGEST_MAX_RUNTIME_SEC` / `ANALYZE_MAX_RUNTIME_SEC` / `TRANSCRIBE_MAX_RTF` | `600` / `7200` (computed) / `3.0` | workers (§11.5); compose passes `ANALYZE_MAX_RUNTIME_SEC` to the analyzer only. The analyze limit is per attempt wall time and includes time blocked on a provider batch: in Anthropic batch mode one job makes 3 sequential batch waits (roster, chunks, reduce; up to 6 with repair rounds), each up to `ANTHROPIC_BATCH_MAX_WAIT_SEC`, so when the variable is unset or empty, batch mode uses max(7200, 3 x that value + 600), 11400 at the defaults, and everything else uses 7200 (an explicit value always wins); a watchdog-killed attempt resumes its recorded batches (#89). CPU Ollama on the deploy host costs about 1.0 to 1.4 s per second of video (#382), so 7200 covers videos up to about 85 to 120 minutes (owner decision on #190) |
 | `TRANSCRIBER_CPUS` | `3.0` | compose |
 | `ALERT_WEBHOOK_URL` | unset (no channel) | planner: secret; `TOOL_FAILURE` / `RESOURCE` dead-letters are POSTed here (#67) |
@@ -1617,6 +1617,8 @@ than reading `os.environ` directly.
 | `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` | `1` / `5` | api: bounds of the Postgres connection pool opened at startup (#95); positive, and `MIN <= MAX` (equal is fine) |
 | `DB_POOL_TIMEOUT_SEC` | `2` | api: how long a request waits for a pooled connection before `503`; positive, at most `4` so the wait fits inside the 5 s healthcheck timeout (11.4) |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `json` | all |
+
+Passthrough rule (#433): every setting a service reads is set from `.env` through `compose.yml` for each service that reads it, except the ones listed with a reason in `NOT_FORWARDED` in `tests/test_compose.py` (`AUDIO_DIR`, `LOG_LEVEL`, the heartbeat and reap timings that validators tie together, the file paths, and a few tuning knobs read from their default only). `test_every_setting_a_service_reads_is_forwarded_to_that_service` reads `Settings.model_fields` and fails, naming the setting and the service, when a reader service does not get the key (through `x-backend-env` or its own block), when a setting is in neither list, or when a forwarded key is missing from `.env.example`; a second test checks every written default against the `Settings` default. `ALERT_WEBHOOK_URL` is passed as a plain variable: it never appears in the planner's logs, but `docker compose config` prints the interpolated value, so do not share that output.
 
 Analysis cost estimate (#153). One pure function, `common/cost_estimate.py::estimate_cost_usd`, serves the `GET /videos/{id}/analysis-estimate` route and (see the sweep budget) the re-analysis sweep: transcript characters x the median recorded `analyses.cost_usd` per character of the model (`median_cost_per_char`, newest 20 analyses, #117). It is not `chars / 4 x price`, which ignores prompts, roster and reduce passes and output and runs about 5x low. The route encodes the result as a closed `state`: `estimated` (`cost_usd` a number, `reason` null), `unknown` (`cost_usd` null, `reason` `no_price` checked first, then `no_transcript`, then `no_cost_samples`) or `free` (`SUMMARIZER=ollama` or `free`: no API cost). It lists the configured model and, under `anthropic`, every other model with a stored analysis of the video (at most 5). The recorded cost already carries the 0.5 Batches factor of the runs that produced it, so the estimate never multiplies by it again; `batch` only reports `ANTHROPIC_BATCH`. After flipping `ANTHROPIC_BATCH` the median follows the new mode only as new analyses replace the newest 20.
 
@@ -2126,6 +2128,9 @@ name: ytdigest
 # on the service; `ANTHROPIC_API_KEY` is on `analyzer` only, never here.
 # OLLAMA_MODEL and ANTHROPIC_MODEL are here because the api names the configured
 # model in the analysis estimate and the planner estimates the sweep for it (#153).
+# PREFER_WHISPER and AUTO_CAPTION_FALLBACK are here because api (submit and
+# retranscribe routes), planner (backfill, caption fallback) and transcriber
+# (ingest) all read them (#433).
 x-backend-env: &backend-env
   DATABASE_URL: postgresql://ytdigest:${POSTGRES_PASSWORD}@db:5432/ytdigest
   SUMMARIZER: ${SUMMARIZER:-ollama}
@@ -2135,6 +2140,8 @@ x-backend-env: &backend-env
   PROMPT_VERSION: ${PROMPT_VERSION:-v1}
   CHUNK_SEC: ${CHUNK_SEC:-900}
   OVERLAP_SEC: ${OVERLAP_SEC:-60}
+  PREFER_WHISPER: ${PREFER_WHISPER:-0}
+  AUTO_CAPTION_FALLBACK: ${AUTO_CAPTION_FALLBACK:-1}
   LOG_FORMAT: json
 
 x-logging: &logging
@@ -2181,7 +2188,17 @@ services:
   api:
     image: ytdigest-backend:latest
     command: uvicorn services.api.main:app --host 0.0.0.0 --port 8000
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Connection pool (#95); only the api pools.
+      DB_POOL_MIN_SIZE: ${DB_POOL_MIN_SIZE:-1}
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-5}
+      DB_POOL_TIMEOUT_SEC: ${DB_POOL_TIMEOUT_SEC:-2}
+      # The ops and estimate routes read the transcriber's model and attempt
+      # limit, so they must match it (#433).
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3}
+      WHISPER_COMPUTE: ${WHISPER_COMPUTE:-int8}
+      MAX_ATTEMPTS_TRANSCRIBE: ${MAX_ATTEMPTS_TRANSCRIBE:-2}
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
@@ -2213,6 +2230,14 @@ services:
       AUDIO_TTL_DAYS: ${AUDIO_TTL_DAYS:-30}
       AUDIO_MAX_GB: ${AUDIO_MAX_GB:-20}
       AUDIO_KEEP: ${AUDIO_KEEP:-1}
+      AUDIO_MIN_FREE_GB: ${AUDIO_MIN_FREE_GB:-2}
+      AUDIO_MIN_FREE_PCT: ${AUDIO_MIN_FREE_PCT:-5}
+      BACKFILL_INTERVAL_SEC: ${BACKFILL_INTERVAL_SEC:-60}
+      # An empty URL means no alert channel. It is a secret, passed as this
+      # variable only; the settings object never prints it.
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_FORMAT: ${ALERT_WEBHOOK_FORMAT:-json}
+      ALERT_MIN_INTERVAL_SEC: ${ALERT_MIN_INTERVAL_SEC:-3600}
       SWEEP_MAX_JOBS_ANTHROPIC: ${SWEEP_MAX_JOBS_ANTHROPIC:-100}
       SWEEP_MAX_USD_ANTHROPIC: ${SWEEP_MAX_USD_ANTHROPIC:-2.50}
     depends_on:
@@ -2248,6 +2273,7 @@ services:
       OLLAMA_OUTPUT_RESERVE_TOKENS: ${OLLAMA_OUTPUT_RESERVE_TOKENS:-2048}
       OLLAMA_TIMEOUT_SEC: ${OLLAMA_TIMEOUT_SEC:-900}
       ANALYZE_MAX_RUNTIME_SEC: ${ANALYZE_MAX_RUNTIME_SEC:-}
+      ANTHROPIC_MAX_TOKENS: ${ANTHROPIC_MAX_TOKENS:-4096}
       ANTHROPIC_BATCH_POLL_SEC: ${ANTHROPIC_BATCH_POLL_SEC:-30}
       ANTHROPIC_BATCH_MAX_WAIT_SEC: ${ANTHROPIC_BATCH_MAX_WAIT_SEC:-3600}
       # The only service that gets the key. From .env or the deploy shell's
@@ -2282,12 +2308,13 @@ services:
       # quota only oversubscribe it. 3 threads for the default 3.0 CPUs.
       WHISPER_THREADS: ${WHISPER_THREADS:-3}
       STT_ENGINE_EN: ${STT_ENGINE_EN:-whisper}
-      PREFER_WHISPER: ${PREFER_WHISPER:-0}
-      AUTO_CAPTION_FALLBACK: ${AUTO_CAPTION_FALLBACK:-1}
       CAPTIONS_CHECK_TIMEOUT_SEC: ${CAPTIONS_CHECK_TIMEOUT_SEC:-30}
       MAX_ATTEMPTS_TRANSCRIBE: ${MAX_ATTEMPTS_TRANSCRIBE:-2}
       AUDIO_KEEP: ${AUDIO_KEEP:-1}
       AUDIO_MAX_GB: ${AUDIO_MAX_GB:-20}
+      AUDIO_TTL_DAYS: ${AUDIO_TTL_DAYS:-30}
+      AUDIO_MIN_FREE_GB: ${AUDIO_MIN_FREE_GB:-2}
+      AUDIO_MIN_FREE_PCT: ${AUDIO_MIN_FREE_PCT:-5}
     volumes:
       - audio:/data/audio
       - whisper-models:/models
