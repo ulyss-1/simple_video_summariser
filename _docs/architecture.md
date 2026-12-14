@@ -1466,6 +1466,10 @@ web/src/
   (the placeholder, the "YouTube title" line, Reset name). After a rename the queries `channels`, `channel`,
   `videos`, `video`, `search`, `deleted-videos` and `ops` are invalidated. Migration `0028` adds the column
   (`docker compose run --rm migrate`; apply it before the new API image serves traffic).
+- **Ops jobs layout (#462).** The Ops jobs list renders one stacked card per job below 640 px and the table from
+  640 px up, chosen by a viewport hook (`useMediaQuery` in `lib/`, `window.matchMedia` through `useSyncExternalStore`;
+  no `matchMedia` means the table). Behaviour, texts and accessible names do not change, and no dependency, API or
+  schema is added.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

@@ -1046,3 +1046,84 @@ mark {
 .ops .table pre {
   margin: var(--space-sm) 0;
 }
+
+/* Jobs below 640 px (#462): one card per job instead of a ten-column table. The
+ * breakpoint is the JS one (useMediaQuery in Ops.tsx); the card list is rendered
+ * only then, so nothing here hides anything. Each fact is a label over its value. */
+.ops__cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ops__job {
+  padding: var(--space-md);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ops__job:last-child {
+  border-bottom: 0;
+}
+
+.ops__job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0 0 var(--space-sm);
+}
+
+.ops__job-head a {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+}
+
+.ops__facts {
+  margin: 0;
+}
+
+.ops__fact + .ops__fact {
+  margin-top: var(--space-sm);
+}
+
+.ops__fact dt {
+  color: var(--color-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ops__fact dd {
+  margin: 0;
+}
+
+/* A short verb label never breaks, as in the table; "Show full error" may wrap. */
+.ops__job .btn {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.ops__job .btn[aria-expanded] {
+  white-space: normal;
+}
+
+.ops__job .ops__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.ops__job .ops__confirm > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.ops__job .ops__confirm .btn + .btn {
+  margin-left: 0;
+}
+
+.ops__job pre {
+  margin: var(--space-sm) 0;
+}
