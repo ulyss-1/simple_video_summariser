@@ -614,6 +614,22 @@ A `pending` `analyze` job whose key is malformed (fails `^[^:]+:[^:]+$`, so no
 analyzer can ever claim it) is dead-lettered as `BUG` by the same pass, with a
 fixed, redacted `last_error` that does not echo the key (#200).
 
+The same pass has a second rule for a summarizer switch (#435): a `pending`
+`analyze` job whose summarizer part differs from the live `SUMMARIZER`, and
+whose `run_after` is older than a grace period (24 hours, a parameter of
+`resolve_stale_analyze`, not a setting), is marked `dead` as superseded
+(`error_class` NULL, `last_error = 'superseded: SUMMARIZER is now <live>'`)
+whatever its version part, at most 200 per run, highest priority first
+(`summarizer_limit_reached` in the run log line says more follow). It is never
+re-keyed or claimed onto another summarizer, so the exact-match claim stays and
+no stranded job reaches a paid summarizer outside the sweep's caps. Its row,
+key, attempts, priority and payload are kept and nothing is deleted; the
+`reanalysis_sweep` that runs after it re-creates the work at the live key
+(priority -5, under `SWEEP_MAX_*`), unless the video already has an analysis at
+`PROMPT_VERSION`. Ops retry revives the job at its old key with a fresh grace
+(`retry_dead` resets `run_after`). This supersedes #100's statement that such
+jobs stay pending by design.
+
 ### Reaping (C2)
 
 ```sql
@@ -1411,8 +1427,8 @@ changed something" from "my LLM is down" at a glance.
 
 A NULL `error_class` on a `pending`/`dead` job means the reaper reset it after a
 lost heartbeat (`last_error = 'worker lost: heartbeat stale'`); it is not a
-class and has no retry policy. A job superseded by `stale_analyze` (§11.6 of
-the queue) also has a NULL class; an `analyze` job with a malformed
+class and has no retry policy. A job superseded by `stale_analyze` (a new
+`PROMPT_VERSION` or a new `SUMMARIZER`, §5) also has a NULL class; an `analyze` job with a malformed
 `dedupe_key` is dead-lettered by that resolution as `BUG` (#200).
 
 ---
@@ -2623,6 +2639,13 @@ curl -s 'localhost:8080/api/ops/jobs?state=dead' | jq
 The transcriber is in the rollout command because it builds the `analyze` key
 from its own `PROMPT_VERSION`; left on the old value it keeps enqueueing
 old-version jobs (the planner re-keys them, but only after a delay).
+
+For a summarizer switch (#435) use
+`SUMMARIZER=free docker compose up -d planner analyzer transcriber`, the
+transcriber included because it builds the key from `SUMMARIZER`. Expect
+old-key `analyze` jobs older than 24 hours to show as `dead` with
+"superseded: SUMMARIZER is now free" within one `POLL_INTERVAL_SEC`, and a
+replacement to appear at the live key through the sweep.
 
 ### 11.7 Development overlay
 
