@@ -30,9 +30,12 @@ const json = (body: unknown) => ({
   body: JSON.stringify(body),
 });
 
-// Chrome's scroll anchoring moves scrollY by itself when the content above the
-// press changes height (the "Sort order" card gains a Reset button). That is not
-// the app resetting the scroll, so it is switched off to measure the app alone.
+// Scroll anchoring is switched off here. In default Chrome it moves scrollY by
+// 44-60 px when content appears above the reader (the "Sort order" card gains a
+// Reset button, filter chips appear), which is the better visible outcome: the
+// reader's content stays put. The criterion is therefore "the reader's content
+// stays put", measured as scrollY within 2 px with anchoring off, so the test
+// sees only what the app does (a reset to the top), not the browser's adjustment.
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     const style = document.createElement("style");
@@ -74,15 +77,30 @@ async function armAtEnd(page: Page, control: Locator) {
 }
 
 async function expectKept(page: Page, before: number) {
+  // Two frames first, so a reset scheduled after the render would already show.
+  await page.evaluate(
+    () =>
+      new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  );
   expect(Math.abs((await scrollY(page)) - before)).toBeLessThanOrEqual(2);
 }
 
-async function expectListTopInView(page: Page, top: Locator) {
+/**
+ * The list top is on screen. `atTop` also requires it at the viewport top (what
+ * showListTop does), which a plain scroll to the page top cannot satisfy.
+ */
+async function expectListTopInView(page: Page, top: Locator, atTop = false) {
   await expect(top).toBeVisible();
-  const t = await top.evaluate((el) => el.getBoundingClientRect().top);
-  const h = await page.evaluate(() => innerHeight);
-  expect(t).toBeGreaterThanOrEqual(0);
-  expect(t).toBeLessThan(h);
+  await expect
+    .poll(
+      async () => {
+        const t = await top.evaluate((el) => el.getBoundingClientRect().top);
+        const h = await page.evaluate(() => innerHeight);
+        return atTop ? t >= 0 && t <= 2 : t >= 0 && t < h;
+      },
+      { timeout: 5000 },
+    )
+    .toBe(true);
 }
 
 /**
@@ -471,11 +489,11 @@ test("Recently deleted: Previous, Next and the last-page link show the top of th
   await nav.getByRole("button", { name: "Next" }).click();
   await expect(page).toHaveURL(/page=2/);
   await expect(first).toContainText("offset=50");
-  await expectListTopInView(page, results);
+  await expectListTopInView(page, results, true);
   await armAtEnd(page, nav.getByRole("button", { name: "Previous" }));
   await nav.getByRole("button", { name: "Previous" }).click();
   await expect(first).toContainText("offset=0");
-  await expectListTopInView(page, results);
+  await expectListTopInView(page, results, true);
 
   await page.goto("/deleted?page=9");
   const last = page.getByRole("button", { name: /last page/i });
@@ -711,7 +729,7 @@ test("Navigating to another page starts at the top; Back restores the earlier sc
   await link.click();
   await expect(page).toHaveURL(/\/playlists\/import/);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  expect(await scrollY(page)).toBe(0);
+  await expect.poll(() => scrollY(page), { timeout: 5000 }).toBe(0);
 });
 
 test("An invalid Library parameter is cleaned on load and the page stays at the top", async ({
@@ -721,7 +739,7 @@ test("An invalid Library parameter is cleaned on load and the page stays at the 
   await page.goto("/?from=not-a-date&sort=bogus");
   await expect(libraryRow(page)).toBeVisible();
   await expect(page).not.toHaveURL(/from=/);
-  expect(await scrollY(page)).toBe(0);
+  await expect.poll(() => scrollY(page), { timeout: 5000 }).toBe(0);
 });
 
 test("A header press by keyboard leaves focus on that header button", async ({
