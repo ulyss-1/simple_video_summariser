@@ -14,6 +14,9 @@ name: ytdigest
 # on the service; `ANTHROPIC_API_KEY` is on `analyzer` only, never here.
 # OLLAMA_MODEL and ANTHROPIC_MODEL are here because the api names the configured
 # model in the analysis estimate and the planner estimates the sweep for it (#153).
+# PREFER_WHISPER and AUTO_CAPTION_FALLBACK are here because api (submit and
+# retranscribe routes), planner (backfill, caption fallback) and transcriber
+# (ingest) all read them (#433).
 x-backend-env: &backend-env
   DATABASE_URL: postgresql://ytdigest:${POSTGRES_PASSWORD}@db:5432/ytdigest
   SUMMARIZER: ${SUMMARIZER:-ollama}
@@ -23,6 +26,8 @@ x-backend-env: &backend-env
   PROMPT_VERSION: ${PROMPT_VERSION:-v1}
   CHUNK_SEC: ${CHUNK_SEC:-900}
   OVERLAP_SEC: ${OVERLAP_SEC:-60}
+  PREFER_WHISPER: ${PREFER_WHISPER:-0}
+  AUTO_CAPTION_FALLBACK: ${AUTO_CAPTION_FALLBACK:-1}
   LOG_FORMAT: json
 
 x-logging: &logging
@@ -86,7 +91,17 @@ services:
     image: ytdigest-backend:${IMAGE_TAG:-latest}
     pull_policy: never    # local tag built by `migrate`; never a registry pull
     command: uvicorn services.api.main:app --host 0.0.0.0 --port 8000
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Connection pool (#95); only the api pools.
+      DB_POOL_MIN_SIZE: ${DB_POOL_MIN_SIZE:-1}
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-5}
+      DB_POOL_TIMEOUT_SEC: ${DB_POOL_TIMEOUT_SEC:-2}
+      # The ops and estimate routes read the transcriber's model and attempt
+      # limit, so they must match it (#433).
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3}
+      WHISPER_COMPUTE: ${WHISPER_COMPUTE:-int8}
+      MAX_ATTEMPTS_TRANSCRIBE: ${MAX_ATTEMPTS_TRANSCRIBE:-2}
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
@@ -121,6 +136,15 @@ services:
       AUDIO_TTL_DAYS: ${AUDIO_TTL_DAYS:-30}
       AUDIO_MAX_GB: ${AUDIO_MAX_GB:-20}
       AUDIO_KEEP: ${AUDIO_KEEP:-1}
+      AUDIO_MIN_FREE_GB: ${AUDIO_MIN_FREE_GB:-2}
+      AUDIO_MIN_FREE_PCT: ${AUDIO_MIN_FREE_PCT:-5}
+      BACKFILL_INTERVAL_SEC: ${BACKFILL_INTERVAL_SEC:-60}
+      # Alerts for dead-lettered jobs (#67). An empty URL means no channel: no
+      # alert is ever sent. It is a secret, passed as this variable only; the
+      # settings object never prints it.
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_FORMAT: ${ALERT_WEBHOOK_FORMAT:-json}
+      ALERT_MIN_INTERVAL_SEC: ${ALERT_MIN_INTERVAL_SEC:-3600}
       SKIP_SHORTS: ${SKIP_SHORTS:-0}
       SWEEP_MAX_JOBS_ANTHROPIC: ${SWEEP_MAX_JOBS_ANTHROPIC:-100}
       SWEEP_MAX_USD_ANTHROPIC: ${SWEEP_MAX_USD_ANTHROPIC:-2.50}
@@ -162,6 +186,7 @@ services:
       ANALYZE_MAX_RUNTIME_SEC: ${ANALYZE_MAX_RUNTIME_SEC:-}
       # Empty: 7200, or in Anthropic batch mode at least 3 x the max wait + 600
       # (one job waits on up to 3 batches in a row, #190).
+      ANTHROPIC_MAX_TOKENS: ${ANTHROPIC_MAX_TOKENS:-4096}
       ANTHROPIC_BATCH_POLL_SEC: ${ANTHROPIC_BATCH_POLL_SEC:-30}
       ANTHROPIC_BATCH_MAX_WAIT_SEC: ${ANTHROPIC_BATCH_MAX_WAIT_SEC:-3600}
       # The only service that gets the key. From .env or the deploy shell's
@@ -207,13 +232,14 @@ services:
       # Engine for English videos (#442): whisper, cohere-nano or cohere-2b.
       STT_ENGINE_EN: ${STT_ENGINE_EN:-whisper}
       # Captions first (#416). PREFER_WHISPER=1 ignores captions: not for production.
-      PREFER_WHISPER: ${PREFER_WHISPER:-0}
-      AUTO_CAPTION_FALLBACK: ${AUTO_CAPTION_FALLBACK:-1}
       CAPTIONS_CHECK_TIMEOUT_SEC: ${CAPTIONS_CHECK_TIMEOUT_SEC:-30}
       SKIP_SHORTS: ${SKIP_SHORTS:-0}
       MAX_ATTEMPTS_TRANSCRIBE: ${MAX_ATTEMPTS_TRANSCRIBE:-2}
       AUDIO_KEEP: ${AUDIO_KEEP:-1}
       AUDIO_MAX_GB: ${AUDIO_MAX_GB:-20}
+      AUDIO_TTL_DAYS: ${AUDIO_TTL_DAYS:-30}
+      AUDIO_MIN_FREE_GB: ${AUDIO_MIN_FREE_GB:-2}
+      AUDIO_MIN_FREE_PCT: ${AUDIO_MIN_FREE_PCT:-5}
       # YTDLP_COOKIE_FILE: /run/secrets/ytdlp-cookies.txt   # optional, see volumes
     volumes:
       - audio:/data/audio

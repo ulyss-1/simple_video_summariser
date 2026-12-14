@@ -194,6 +194,8 @@ def test_backend_env_anchor_holds_exactly_the_documented_keys() -> None:
         "PROMPT_VERSION",
         "CHUNK_SEC",
         "OVERLAP_SEC",
+        "PREFER_WHISPER",
+        "AUTO_CAPTION_FALLBACK",
         "LOG_FORMAT",
     ]
     assert "LOG_FORMAT: json" in body
@@ -202,8 +204,7 @@ def test_backend_env_anchor_holds_exactly_the_documented_keys() -> None:
 
 def test_migrate_uses_the_anchor_and_workers_merge_it() -> None:
     assert "environment: *backend-env" in _block("migrate")
-    assert "environment: *backend-env" in _block("api")
-    for name in WORKERS:
+    for name in ("api", *WORKERS):
         assert "<<: *backend-env" in _block(name)
 
 
@@ -217,6 +218,12 @@ def test_migrate_uses_the_anchor_and_workers_merge_it() -> None:
                 "AUDIO_TTL_DAYS": "30",
                 "AUDIO_MAX_GB": "20",
                 "AUDIO_KEEP": "1",
+                "AUDIO_MIN_FREE_GB": "2",
+                "AUDIO_MIN_FREE_PCT": "5",
+                "BACKFILL_INTERVAL_SEC": "60",
+                "ALERT_WEBHOOK_URL": "",
+                "ALERT_WEBHOOK_FORMAT": "json",
+                "ALERT_MIN_INTERVAL_SEC": "3600",
                 "SWEEP_MAX_JOBS_ANTHROPIC": "100",
                 "SWEEP_MAX_USD_ANTHROPIC": "2.50",
             },
@@ -241,12 +248,13 @@ def test_migrate_uses_the_anchor_and_workers_merge_it() -> None:
                 "WHISPER_MODEL": "large-v3",
                 "WHISPER_COMPUTE": "int8",
                 "WHISPER_THREADS": "3",
-                "PREFER_WHISPER": "0",
-                "AUTO_CAPTION_FALLBACK": "1",
                 "CAPTIONS_CHECK_TIMEOUT_SEC": "30",
                 "MAX_ATTEMPTS_TRANSCRIBE": "2",
                 "AUDIO_KEEP": "1",
                 "AUDIO_MAX_GB": "20",
+                "AUDIO_TTL_DAYS": "30",
+                "AUDIO_MIN_FREE_GB": "2",
+                "AUDIO_MIN_FREE_PCT": "5",
             },
         ),
     ],
@@ -964,3 +972,288 @@ def test_the_english_stt_engine_is_on_the_transcriber_only_and_off_by_default() 
     assert "\nSTT_ENGINE_EN=whisper\n" in (REPO_ROOT / ".env.example").read_text()
     for name in ("db", "migrate", "api", "planner", "analyzer", "web"):
         assert "STT_ENGINE_EN" not in _block(name)
+
+
+# --- Every setting a service reads reaches it from compose.yml (#433) ---------
+
+ALL_SERVICES = {"api", "planner", "analyzer", "transcriber"}
+_ANCHOR_LINE = "x-backend-env: &backend-env"
+
+# The services that read each Settings field, by hand from the readers under
+# services/, adapters/ and common/ (a source scan is not required, #433). Every
+# field is here or in NOT_FORWARDED, so a new setting fails the completeness
+# check until someone decides who reads it.
+# The migrate one-shot reads only DATABASE_URL and logging, which the anchor gives it.
+# ANTHROPIC_API_KEY is also named in the transcriber's log redaction list, but it
+# is never read to call a provider there, so it stays on the analyzer only.
+SETTING_READERS: dict[str, set[str]] = {
+    "DATABASE_URL": ALL_SERVICES,
+    "SUMMARIZER": ALL_SERVICES,
+    "OLLAMA_MODEL": ALL_SERVICES,
+    "OLLAMA_HOST": {"analyzer"},
+    "OLLAMA_NUM_CTX": {"analyzer"},
+    "OLLAMA_OUTPUT_RESERVE_TOKENS": {"analyzer"},
+    "OLLAMA_TIMEOUT_SEC": {"analyzer"},
+    "FREE_LLM_LOCAL_FALLBACK": {"analyzer"},
+    "GROQ_API_KEY": {"analyzer"},
+    "GEMINI_API_KEY": {"analyzer"},
+    "OPENROUTER_API_KEY": {"analyzer"},
+    "CEREBRAS_API_KEY": {"analyzer"},
+    "PUTER_AUTH_TOKEN": {"analyzer"},
+    "ANTHROPIC_API_KEY": {"analyzer"},
+    "ANTHROPIC_MODEL": ALL_SERVICES,
+    "ANTHROPIC_BATCH": ALL_SERVICES,
+    "ANTHROPIC_MAX_TOKENS": {"analyzer"},
+    "ANTHROPIC_BATCH_POLL_SEC": {"analyzer"},
+    "ANTHROPIC_BATCH_MAX_WAIT_SEC": {"analyzer"},
+    "PROMPT_VERSION": ALL_SERVICES,
+    "SWEEP_MAX_JOBS_ANTHROPIC": {"planner"},
+    "SWEEP_MAX_USD_ANTHROPIC": {"planner"},
+    "CHUNK_SEC": ALL_SERVICES,
+    "OVERLAP_SEC": ALL_SERVICES,
+    "WHISPER_MODEL": {"api", "transcriber"},
+    "WHISPER_COMPUTE": {"api", "transcriber"},
+    "WHISPER_THREADS": {"transcriber"},
+    "STT_ENGINE_EN": {"transcriber"},
+    "PREFER_WHISPER": {"api", "planner", "transcriber"},
+    "AUTO_CAPTION_FALLBACK": {"api", "planner", "transcriber"},
+    "CAPTIONS_CHECK_TIMEOUT_SEC": {"transcriber"},
+    "SKIP_SHORTS": {"planner", "transcriber"},
+    "AUDIO_KEEP": {"transcriber"},
+    "AUDIO_TTL_DAYS": {"transcriber"},
+    "AUDIO_MAX_GB": {"planner"},
+    "AUDIO_MIN_FREE_GB": {"planner", "transcriber"},
+    "AUDIO_MIN_FREE_PCT": {"planner", "transcriber"},
+    "POLL_INTERVAL_SEC": {"planner"},
+    "RECONCILE_INTERVAL_SEC": {"planner"},
+    "BACKFILL_INTERVAL_SEC": {"planner"},
+    "CHANNEL_INFO_INTERVAL_SEC": {"planner"},
+    "MAX_ATTEMPTS_TRANSCRIBE": {"api", "transcriber"},
+    "ANALYZE_MAX_RUNTIME_SEC": {"analyzer"},
+    "ALERT_WEBHOOK_URL": {"planner"},
+    "ALERT_WEBHOOK_FORMAT": {"planner"},
+    "ALERT_MIN_INTERVAL_SEC": {"planner"},
+    "DB_POOL_MIN_SIZE": {"api"},
+    "DB_POOL_MAX_SIZE": {"api"},
+    "DB_POOL_TIMEOUT_SEC": {"api"},
+    "LOG_FORMAT": ALL_SERVICES,
+}
+
+_TUNING = "tuning knob read from its default only; not exposed in compose (#433 follow-up if wanted)"
+
+# Settings that compose deliberately does not forward, one reason each.
+NOT_FORWARDED: dict[str, str] = {
+    "AUDIO_DIR": "the volume mount point; changing it alone would detach the code from the `audio` volume",
+    "LOG_LEVEL": "debug aid set per `docker compose run`, not part of the deployed configuration",
+    "HEARTBEAT_SEC": "coupled to the 180 s worker healthcheck and to REAP_AFTER_SEC by validators",
+    "REAP_AFTER_SEC": "coupled to HEARTBEAT_SEC by a validator and to the worker healthcheck",
+    "CANCEL_POLL_SEC": "coupled to HEARTBEAT_SEC by a validator",
+    "WORKER_SHUTDOWN_GRACE_SEC": "must stay below the 30 s stop_grace_period compose sets",
+    "YTDLP_COOKIE_FILE": "wired only together with the optional cookie mount documented on the transcriber (#63)",
+    "ANTHROPIC_API_KEY_FILE": "set by the opt-in compose.anthropic.yml overlay with its secret mount",
+    "FREE_LLM_PROVIDERS_FILE": "a path inside the image; the shipped providers file is the supported one (#364)",
+    "FREE_LLM_TIMEOUT_SEC": _TUNING,
+    "FREE_LLM_COOLDOWN_SEC": _TUNING,
+    "CATALOG_ENRICH_INTERVAL_SEC": _TUNING,
+    "CATALOG_ENRICH_BATCH_SIZE": _TUNING,
+    "UPCOMING_MAX_WAIT_DAYS": _TUNING,
+    "CANCELLED_JOB_RETENTION_DAYS": _TUNING,
+    "REAP_INTERVAL_SEC": _TUNING,
+    "INGEST_MAX_RUNTIME_SEC": _TUNING,
+    "TRANSCRIBE_MAX_RTF": _TUNING,
+}
+
+# A forwarded default that differs from Settings on purpose.
+DEFAULT_DIFFERS: dict[str, str] = {
+    "WHISPER_THREADS": "compose sizes it to TRANSCRIBER_CPUS (3.0); Settings 0 means auto",
+}
+
+
+def _anchor_env() -> dict[str, str]:
+    env: dict[str, str] = {}
+    for line in _anchor_block(_ANCHOR_LINE).splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        key, _, value = line.strip().partition(": ")
+        env[key] = value.strip()
+    return env
+
+
+def _service_env(service: str) -> dict[str, str]:
+    """The environment compose.yml gives one service: anchor keys plus its own.
+
+    Line-based like the rest of this file: `environment: *backend-env`, or an
+    `environment:` map that may start with `<<: *backend-env`. Commented lines
+    are skipped, so a documented-but-off key does not count.
+    """
+    lines = [ln for ln in _block(service).splitlines() if not ln.lstrip().startswith("#")]
+    env: dict[str, str] = {}
+    for i, line in enumerate(lines):
+        if not line.startswith("    environment:"):
+            continue
+        if line.strip() == "environment: *backend-env":
+            return _anchor_env()
+        for entry in lines[i + 1 :]:
+            if not entry.startswith("      "):
+                break
+            key, _, value = entry.strip().partition(": ")
+            if key == "<<":
+                assert value == "*backend-env", (service, entry)
+                env.update(_anchor_env())
+            else:
+                env[key] = value.split("   #")[0].strip()
+    return env
+
+
+def _env_example_keys() -> set[str]:
+    return {
+        line.split("=", 1)[0]
+        for line in (REPO_ROOT / ".env.example").read_text().splitlines()
+        if "=" in line and not line.startswith("#")
+    }
+
+
+def _forwarding_problems(
+    field_names: set[str],
+    readers: dict[str, set[str]],
+    not_forwarded: dict[str, str],
+    env_by_service: dict[str, dict[str, str]],
+    env_example_keys: set[str],
+) -> list[str]:
+    problems = []
+    for name in sorted(field_names - readers.keys() - not_forwarded.keys()):
+        problems.append(f"{name}: new setting, add it to SETTING_READERS or NOT_FORWARDED")
+    for name in sorted((readers.keys() | not_forwarded.keys()) - field_names):
+        problems.append(f"{name}: listed in this test but not a Settings field")
+    for name in sorted(readers.keys() & not_forwarded.keys()):
+        problems.append(f"{name}: in both SETTING_READERS and NOT_FORWARDED")
+    for name, services in sorted(readers.items()):
+        for service in sorted(services):
+            if name not in env_by_service[service]:
+                problems.append(f"{name}: compose.yml does not pass it to {service}")
+    for service, env in sorted(env_by_service.items()):
+        for name, value in sorted(env.items()):
+            if name in field_names and f"${{{name}" in value and name not in env_example_keys:
+                problems.append(f"{name}: forwarded to {service} but missing from .env.example")
+    return problems
+
+
+def _compose_env() -> dict[str, dict[str, str]]:
+    return {service: _service_env(service) for service in BACKEND_SERVICES}
+
+
+def test_every_setting_a_service_reads_is_forwarded_to_that_service() -> None:
+    from common.config import Settings
+
+    problems = _forwarding_problems(
+        set(Settings.model_fields),
+        SETTING_READERS,
+        NOT_FORWARDED,
+        _compose_env(),
+        _env_example_keys(),
+    )
+    assert not problems, "\n".join(problems)
+
+
+def test_the_forwarding_check_names_the_setting_and_the_service() -> None:
+    env = _compose_env()
+    env["planner"] = {k: v for k, v in env["planner"].items() if k != "ALERT_MIN_INTERVAL_SEC"}
+    # The key is present on another service; that must not count for the planner.
+    env["api"] = {**env["api"], "ALERT_MIN_INTERVAL_SEC": "${ALERT_MIN_INTERVAL_SEC:-3600}"}
+    problems = _forwarding_problems(
+        {"ALERT_MIN_INTERVAL_SEC"},
+        {"ALERT_MIN_INTERVAL_SEC": {"planner"}},
+        {},
+        env,
+        {"ALERT_MIN_INTERVAL_SEC"},
+    )
+    assert problems == ["ALERT_MIN_INTERVAL_SEC: compose.yml does not pass it to planner"]
+
+
+def test_the_forwarding_check_fails_for_a_key_missing_from_env_example() -> None:
+    env = {"api": {"DB_POOL_MAX_SIZE": "${DB_POOL_MAX_SIZE:-5}"}}
+    problems = _forwarding_problems(
+        {"DB_POOL_MAX_SIZE"}, {"DB_POOL_MAX_SIZE": {"api"}}, {}, env, set()
+    )
+    assert problems == ["DB_POOL_MAX_SIZE: forwarded to api but missing from .env.example"]
+
+
+def test_the_forwarding_check_fails_for_a_setting_nobody_classified() -> None:
+    problems = _forwarding_problems({"NEW_KNOB"}, {}, {}, {}, set())
+    assert problems == ["NEW_KNOB: new setting, add it to SETTING_READERS or NOT_FORWARDED"]
+
+
+def test_the_service_env_scanner_reads_anchor_merge_and_ignores_comments() -> None:
+    assert "DATABASE_URL" in _service_env("api")  # merged from the anchor
+    assert "DB_POOL_MAX_SIZE" in _service_env("api")  # the api's own key
+    assert "DB_POOL_MAX_SIZE" not in _service_env("planner")
+    # `# YTDLP_COOKIE_FILE: ...` is a comment on the transcriber.
+    assert "YTDLP_COOKIE_FILE" not in _service_env("transcriber")
+
+
+def test_the_not_forwarded_settings_are_absent_from_every_service() -> None:
+    for service in BACKEND_SERVICES:
+        leaked = NOT_FORWARDED.keys() & _service_env(service).keys()
+        assert not leaked, (service, leaked)
+
+
+def _default_matches(written: str, default: object) -> bool:
+    if default is None:
+        return written == ""
+    if isinstance(default, bool):
+        return written == ("1" if default else "0")
+    if isinstance(default, int | float):
+        return float(written) == float(default)
+    return written == str(default)
+
+
+def test_forwarded_defaults_equal_the_settings_defaults() -> None:
+    from common.config import Settings
+
+    checked = 0
+    for service in (*BACKEND_SERVICES, "migrate"):
+        env = _anchor_env() if service == "migrate" else _service_env(service)
+        for name, value in env.items():
+            prefix = "${" + name + ":-"
+            if not (value.startswith(prefix) and value.endswith("}")):
+                continue
+            if name not in Settings.model_fields:
+                continue
+            written = value[len(prefix) : -1]
+            checked += 1
+            if name in DEFAULT_DIFFERS:
+                continue
+            default = Settings.model_fields[name].default
+            if name == "ANALYZE_MAX_RUNTIME_SEC":
+                default = None  # computed by Settings when empty (#190)
+            assert _default_matches(written, default), (service, name, value, default)
+    assert checked > 40
+
+
+def test_the_one_compose_default_that_differs_is_the_documented_one() -> None:
+    from common.config import Settings
+
+    assert Settings.model_fields["WHISPER_THREADS"].default == 0
+    assert "WHISPER_THREADS: ${WHISPER_THREADS:-3}" in _block("transcriber")
+    assert set(DEFAULT_DIFFERS) == {"WHISPER_THREADS"}
+
+
+def test_env_example_defaults_equal_the_settings_defaults_for_the_433_keys() -> None:
+    from common.config import Settings
+
+    text = (REPO_ROOT / ".env.example").read_text()
+    for name in (
+        "ALERT_WEBHOOK_FORMAT",
+        "ALERT_MIN_INTERVAL_SEC",
+        "AUDIO_MIN_FREE_GB",
+        "AUDIO_MIN_FREE_PCT",
+        "BACKFILL_INTERVAL_SEC",
+        "DB_POOL_MIN_SIZE",
+        "DB_POOL_MAX_SIZE",
+        "DB_POOL_TIMEOUT_SEC",
+        "ANTHROPIC_MAX_TOKENS",
+    ):
+        default = Settings.model_fields[name].default
+        assert f"\n{name}={default}\n" in text, name
+    assert "\nALERT_WEBHOOK_URL=\n" in text  # unset: no alert channel
+    assert "disables alerting, silently" in text.replace("\n# ", " ")
