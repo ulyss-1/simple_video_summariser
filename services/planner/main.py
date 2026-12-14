@@ -20,8 +20,8 @@ task                          interval                      what it does
                                                             backfill request (#115)
 ``catalog_enrichment``        ``CATALOG_ENRICH_INTERVAL_SEC`` one bounded batch of channel catalog rows
                                                             gets its description and date (#242)
-``channel_info``              ``CHANNEL_INFO_INTERVAL_SEC`` one bounded batch of channels gets its logo
-                                                            and YouTube video count (#446)
+``channel_info``              ``CHANNEL_INFO_INTERVAL_SEC`` one bounded batch of channels gets its logo,
+                                                            YouTube video count and YouTube title (#446, #456)
 ``dead_letter_alerts``        ``REAP_INTERVAL_SEC``         alert on TOOL_FAILURE / RESOURCE
                                                             dead-letters (#67); a no-op
                                                             without ``ALERT_WEBHOOK_URL``

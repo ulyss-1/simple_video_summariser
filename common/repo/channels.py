@@ -582,6 +582,18 @@ def list_channels_due_for_info(
     return [r[0] for r in rows]
 
 
+@dataclass(frozen=True, slots=True)
+class ChannelInfoWrite:
+    """What ``record_channel_info`` did; falsy when the channel no longer exists."""
+
+    found: bool
+    title_changed: bool = False
+    old_title: str | None = None  # the stored title the same statement replaced
+
+    def __bool__(self) -> bool:
+        return self.found
+
+
 def record_channel_info(
     conn: psycopg.Connection[Any],
     channel_id: str,
@@ -589,13 +601,20 @@ def record_channel_info(
     now: datetime,
     logo: ChannelLogo | None,
     video_count: int | None,
-) -> bool:
-    """Store one refresh outcome with a single ``UPDATE``; ``False`` if the channel is gone (#446).
+    title: str | None = None,
+) -> ChannelInfoWrite:
+    """Store one refresh outcome with a single ``UPDATE``; falsy if the channel is gone (#446).
 
     ``info_attempted_at`` is always set. The logo columns move together and only
     with a ``logo``; the count and its check time move together and only with a
-    ``video_count``. A part that is ``None`` keeps its old value. Never an upsert,
-    so a channel deleted during the fetch is not recreated.
+    ``video_count``; ``title`` (#456) overwrites the stored YouTube title only when
+    it is not blank. A part that is ``None`` keeps its old value. Never an upsert,
+    so a channel deleted during the fetch is not recreated. ``custom_title`` is
+    never mentioned: ``rename_channel`` is its only writer (#449).
+
+    The result says whether the stored title changed and what it was; the old
+    value is read by the same statement (a locking CTE), so it is right under a
+    concurrent write.
     """
     sets = ["info_attempted_at = %(now)s"]
     params: dict[str, Any] = {"now": now, "channel_id": channel_id}
@@ -609,8 +628,19 @@ def record_channel_info(
     if video_count is not None:
         sets += ["youtube_video_count = %(count)s", "youtube_checked_at = %(now)s"]
         params["count"] = video_count
-    cur = conn.execute(
-        f"UPDATE channels SET {', '.join(sets)} WHERE channel_id = %(channel_id)s",
+    new_title = clean_text(title)
+    if new_title is not None and new_title.strip():
+        sets.append("title = %(title)s")
+        params["title"] = new_title
+    else:
+        new_title = None
+    row = conn.execute(
+        "WITH old AS (SELECT title FROM channels WHERE channel_id = %(channel_id)s FOR UPDATE)"
+        f" UPDATE channels SET {', '.join(sets)} FROM old"
+        " WHERE channels.channel_id = %(channel_id)s RETURNING old.title",
         params,
-    )
-    return cur.rowcount == 1
+    ).fetchone()
+    if row is None:
+        return ChannelInfoWrite(False)
+    old = row[0]
+    return ChannelInfoWrite(True, new_title is not None and new_title != old, old)

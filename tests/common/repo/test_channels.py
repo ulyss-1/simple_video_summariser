@@ -654,6 +654,80 @@ def test_record_channel_info_for_a_deleted_channel_creates_nothing(
     assert conn.execute("SELECT count(*) FROM channels").fetchone() == (0,)
 
 
+def _title(conn: psycopg.Connection, channel_id: str) -> str | None:
+    row = conn.execute("SELECT title FROM channels WHERE channel_id = %s", (channel_id,)).fetchone()
+    assert row is not None
+    return row[0]  # type: ignore[no-any-return]
+
+
+def test_a_title_overwrites_and_reports_the_old_one_from_the_same_statement(
+    conn: psycopg.Connection,
+) -> None:
+    _seed_channel(conn, "UCa", "Alpha")
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+
+    written = channels_repo.record_channel_info(
+        conn, "UCa", now=now, logo=None, video_count=None, title="Beta"
+    )
+
+    assert (written.found, written.title_changed, written.old_title) == (True, True, "Alpha")
+    assert _title(conn, "UCa") == "Beta"
+    assert _info_row(conn, "UCa")[-1] == now
+
+
+def test_an_identical_title_reports_no_change(conn: psycopg.Connection) -> None:
+    _seed_channel(conn, "UCa", "Alpha")
+
+    written = channels_repo.record_channel_info(
+        conn, "UCa", now=datetime(2026, 12, 1, tzinfo=UTC), logo=None, video_count=3, title="Alpha"
+    )
+
+    assert (written.found, written.title_changed, written.old_title) == (True, False, "Alpha")
+    assert _title(conn, "UCa") == "Alpha"
+
+
+def test_a_null_title_is_filled_and_reported_as_a_change_from_none(
+    conn: psycopg.Connection,
+) -> None:
+    _seed_channel(conn, "UCa", None)
+
+    written = channels_repo.record_channel_info(
+        conn, "UCa", now=datetime(2026, 12, 1, tzinfo=UTC), logo=None, video_count=None,
+        title="Alpha",
+    )
+
+    assert (written.title_changed, written.old_title) == (True, None)
+    assert _title(conn, "UCa") == "Alpha"
+
+
+@pytest.mark.parametrize("blank", [None, "", "   ", "\x00"])
+def test_a_missing_or_blank_title_keeps_the_stored_one_and_the_other_parts_still_move(
+    conn: psycopg.Connection, blank: str | None
+) -> None:
+    _seed_channel(conn, "UCa", "Alpha")
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+
+    written = channels_repo.record_channel_info(
+        conn, "UCa", now=now, logo=None, video_count=9, title=blank
+    )
+
+    assert (written.found, written.title_changed) == (True, False)
+    assert _title(conn, "UCa") == "Alpha"
+    assert _info_row(conn, "UCa")[3:] == (9, now, now)
+
+
+def test_record_channel_info_for_a_deleted_channel_with_a_title_creates_nothing(
+    conn: psycopg.Connection,
+) -> None:
+    written = channels_repo.record_channel_info(
+        conn, "UCgone", now=datetime(2026, 12, 1, tzinfo=UTC), logo=None, video_count=None,
+        title="X",
+    )
+
+    assert not written
+    assert conn.execute("SELECT count(*) FROM channels").fetchone() == (0,)
+
+
 def test_due_channels_are_never_attempted_first_then_oldest_and_only_active_ones(
     conn: psycopg.Connection,
 ) -> None:

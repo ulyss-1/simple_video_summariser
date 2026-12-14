@@ -639,11 +639,12 @@ class ChannelInfo:
 
     logo: ChannelLogo | None
     video_count: int | None
+    title: str | None = None  # the YouTube channel name (#456)
 
 
 class ChannelInfoSource(Protocol):
     def fetch(self, channel_id: str) -> ChannelInfo:
-        """Read a channel's logo and YouTube video count; each part may be unknown."""
+        """Read a channel's logo, YouTube video count and name; each part may be unknown."""
         ...
 
 
