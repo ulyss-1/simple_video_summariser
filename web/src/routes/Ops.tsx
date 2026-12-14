@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { KEEP_SCROLL, showListTop } from '../lib/scroll'
 import { JobProgress } from '../components/JobProgress'
 import {
   OpsError,
@@ -63,7 +64,13 @@ export function Ops() {
   const go = (f: OpsFilters, cursor: number | null) => {
     setResult(null)
     const next = opsSearch(f, cursor)
-    if (next !== params.toString()) setParams(new URLSearchParams(next))
+    if (next !== params.toString()) setParams(new URLSearchParams(next), KEEP_SCROLL)
+  }
+
+  const jobsRef = useRef<HTMLHeadingElement>(null)
+  const goPage = (f: OpsFilters, cursor: number | null) => {
+    go(f, cursor)
+    showListTop(jobsRef.current)
   }
 
   const data = jobs.data
@@ -166,7 +173,7 @@ export function Ops() {
       </section>
 
       <section className="ops__section" aria-labelledby={jobsId}>
-        <h2 id={jobsId}>Jobs</h2>
+        <h2 id={jobsId} ref={jobsRef}>Jobs</h2>
         <Filters filters={filters} onChange={(f) => go(f, null)} />
         {filters.state === 'dead' && (
           <BulkRetry key={`${filters.kind}|${filters.errorClass}`} filters={filters} onAction={() => setResult(null)} />
@@ -235,11 +242,11 @@ export function Ops() {
                 className="btn"
                 type="button"
                 disabled={data.next_before_id === null || placeholder}
-                onClick={() => data.next_before_id !== null && go(filters, data.next_before_id)}
+                onClick={() => data.next_before_id !== null && goPage(filters, data.next_before_id)}
               >
                 Older
               </button>{' '}
-              <button className="btn" type="button" disabled={before === null || placeholder} onClick={() => go(filters, null)}>
+              <button className="btn" type="button" disabled={before === null || placeholder} onClick={() => goPage(filters, null)}>
                 Newest
               </button>
             </nav>

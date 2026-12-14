@@ -97,7 +97,7 @@ export function Channels() {
       keys: [...(written.current?.keys ?? []), search.toString()],
       state: next,
     };
-    setParams(search, { replace });
+    setParams(search, { replace, preventScrollReset: true });
   };
   const clearAll = () => go({ q: null, followed: null });
 
