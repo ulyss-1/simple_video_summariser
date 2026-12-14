@@ -229,7 +229,11 @@ _CLAIM_SQL_KEYED = _CLAIM_SQL_TEMPLATE.format(key_filter=" AND dedupe_key = %(de
 #: A pending ``analyze`` job whose key fails that shape is unclaimable (the
 #: keyed claim needs an exact well-formed key) and would be unresolvable, so the
 #: ``malformed`` CTE dead-letters it with ``error_class = 'BUG'`` (#200).
-#: One statement, so one transaction: the three UPDATEs touch disjoint rows.
+#: With a ``summarizer`` (#435) a fourth rule marks a pending job whose summarizer
+#: part differs, and whose ``run_after`` is past the grace, ``dead`` as superseded
+#: (never re-keyed), at most ``max_per_run`` of them, highest priority first;
+#: the version rule leaves exactly those eligible rows alone.
+#: One statement, so one transaction: the UPDATEs touch disjoint rows.
 _STALE_ANALYZE_SQL = r"""
     WITH stale AS (
         SELECT id, video_id, priority,
@@ -238,6 +242,9 @@ _STALE_ANALYZE_SQL = r"""
         WHERE kind = 'analyze' AND state = 'pending'
           AND dedupe_key ~ '^[^:]+:[^:]+$'
           AND split_part(dedupe_key, ':', 1) <> %(prompt_version)s
+          AND NOT (%(summarizer)s::text IS NOT NULL
+                   AND split_part(dedupe_key, ':', 2) <> %(summarizer)s::text
+                   AND run_after <= now() - make_interval(secs => %(grace_sec)s::float8))
         FOR UPDATE SKIP LOCKED
     ),
     ranked AS (
@@ -279,8 +286,35 @@ _STALE_ANALYZE_SQL = r"""
         FROM malformed m WHERE j.id = m.id
         RETURNING j.id
     )
+    ,
+    summ_candidates AS (
+        SELECT id, row_number() OVER (ORDER BY priority DESC, id) AS rn
+        FROM (
+            SELECT id, priority FROM jobs
+            WHERE %(summarizer)s::text IS NOT NULL
+              AND kind = 'analyze' AND state = 'pending'
+              AND dedupe_key ~ '^[^:]+:[^:]+$'
+              AND split_part(dedupe_key, ':', 2) <> %(summarizer)s::text
+              AND run_after <= now() - make_interval(secs => %(grace_sec)s::float8)
+            ORDER BY priority DESC, id
+            LIMIT %(max_per_run)s + 1
+            FOR UPDATE SKIP LOCKED
+        ) locked
+    ),
+    summ_superseded AS (
+        UPDATE jobs j SET state = 'dead', finished_at = now(), error_class = NULL,
+                          last_error = %(summarizer_message)s
+        FROM summ_candidates c WHERE j.id = c.id AND c.rn <= %(max_per_run)s
+        RETURNING j.id, j.video_id, j.dedupe_key, j.priority,
+                  extract(epoch FROM now() - j.run_after)::float8 AS age_sec
+    )
     SELECT (SELECT count(*) FROM rekeyed), (SELECT count(*) FROM superseded),
-           (SELECT coalesce(array_agg(id ORDER BY id), '{}') FROM dead_lettered)
+           (SELECT coalesce(array_agg(id ORDER BY id), '{}') FROM dead_lettered),
+           (SELECT coalesce(json_agg(json_build_object(
+                'id', id, 'video_id', video_id, 'dedupe_key', dedupe_key,
+                'priority', priority, 'age_sec', age_sec) ORDER BY id), '[]'::json)
+              FROM summ_superseded),
+           (SELECT count(*) > %(max_per_run)s FROM summ_candidates)
 """
 
 #: #44. ``NOT EXISTS`` only looks at active-index states, matching the
@@ -401,6 +435,26 @@ class StaleAnalyzeResult:
     #: Malformed-key jobs dead-lettered as ``BUG`` (#200); ids are not compared.
     dead: int = 0
     dead_ids: tuple[int, ...] = field(default=(), compare=False)
+    #: Pending jobs on another SUMMARIZER marked ``dead`` as superseded (#435).
+    summarizer_superseded: int = 0
+    summarizer_superseded_ids: tuple[int, ...] = field(default=(), compare=False)
+    #: Per-job facts for the planner's log lines; not compared.
+    summarizer_superseded_jobs: tuple[SupersededSummarizerJob, ...] = field(
+        default=(), compare=False
+    )
+    #: True when more eligible jobs were left for the next call (the per-run bound).
+    summarizer_limit_reached: bool = field(default=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SupersededSummarizerJob:
+    """One job ``resolve_stale_analyze`` marked superseded by a SUMMARIZER switch (#435)."""
+
+    job_id: int
+    video_id: str
+    dedupe_key: str
+    priority: int
+    age_sec: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -1195,7 +1249,14 @@ class PostgresQueue:
 
     # -- resolve_stale_analyze -------------------------------------------------
 
-    def resolve_stale_analyze(self, prompt_version: str) -> StaleAnalyzeResult:
+    def resolve_stale_analyze(
+        self,
+        prompt_version: str,
+        *,
+        summarizer_name: str | None = None,
+        summarizer_grace_sec: float = 86400,
+        summarizer_max_per_run: int = 200,
+    ) -> StaleAnalyzeResult:
         """Re-key or supersede pending ``analyze`` jobs left on another PROMPT_VERSION (#100).
 
         Only ``pending`` ``analyze`` jobs whose key is ``<version>:<summarizer>``
@@ -1212,10 +1273,33 @@ class PostgresQueue:
         pending ``analyze`` job whose key is malformed (fails
         ``^[^:]+:[^:]+$``) is dead-lettered with ``error_class`` ``BUG`` and
         counted in ``dead`` (#200). One statement. PostgresQueue only, not on the ``JobQueue`` Protocol.
+
+        With ``summarizer_name`` set (#435) a second rule applies: a ``pending``
+        ``analyze`` job with a well-formed key whose summarizer part differs
+        from ``summarizer_name``, and whose ``run_after`` is at least
+        ``summarizer_grace_sec`` old (database clock), is marked ``dead`` with
+        ``error_class`` NULL and ``last_error`` "superseded: SUMMARIZER is now
+        ...", whatever its version part. Its key, attempts, priority, payload
+        and times are kept and nothing is deleted. It is never re-keyed onto
+        another summarizer: the re-analysis sweep re-creates the work at the
+        live key under its caps. At most ``summarizer_max_per_run`` rows per
+        call, highest priority first then lowest id (``summarizer_limit_reached``
+        on the result says more remain); the version and malformed-key rules
+        are not limited by it. ``summarizer_name=None`` leaves the rule off.
         """
         if not prompt_version or ":" in prompt_version:
             raise ValueError(
                 f"prompt_version must be non-empty and contain no ':', got {prompt_version!r}"
+            )
+        if summarizer_name is not None and (not summarizer_name or ":" in summarizer_name):
+            raise ValueError(
+                f"summarizer_name must be non-empty and contain no ':', got {summarizer_name!r}"
+            )
+        if summarizer_grace_sec < 0:
+            raise ValueError(f"summarizer_grace_sec must be >= 0, got {summarizer_grace_sec!r}")
+        if summarizer_max_per_run < 1:
+            raise ValueError(
+                f"summarizer_max_per_run must be >= 1, got {summarizer_max_per_run!r}"
             )
         with self._conn.transaction(), self._conn.cursor() as cur:
             cur.execute(
@@ -1224,11 +1308,32 @@ class PostgresQueue:
                     "prompt_version": prompt_version,
                     "message": f"superseded: PROMPT_VERSION is now {prompt_version}",
                     "malformed_message": redact(MALFORMED_ANALYZE_ERROR),
+                    "summarizer": summarizer_name,
+                    "grace_sec": summarizer_grace_sec,
+                    "max_per_run": summarizer_max_per_run,
+                    "summarizer_message": f"superseded: SUMMARIZER is now {summarizer_name}",
                 },
             )
             row = cur.fetchone()
         assert row is not None
         dead_ids = tuple(int(i) for i in row[2])
+        jobs = tuple(
+            SupersededSummarizerJob(
+                job_id=int(item["id"]),
+                video_id=str(item["video_id"]),
+                dedupe_key=str(item["dedupe_key"]),
+                priority=int(item["priority"]),
+                age_sec=float(item["age_sec"]),
+            )
+            for item in row[3]
+        )
         return StaleAnalyzeResult(
-            rekeyed=int(row[0]), superseded=int(row[1]), dead=len(dead_ids), dead_ids=dead_ids
+            rekeyed=int(row[0]),
+            superseded=int(row[1]),
+            dead=len(dead_ids),
+            dead_ids=dead_ids,
+            summarizer_superseded=len(jobs),
+            summarizer_superseded_ids=tuple(j.job_id for j in jobs),
+            summarizer_superseded_jobs=jobs,
+            summarizer_limit_reached=bool(row[4]),
         )
