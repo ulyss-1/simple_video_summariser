@@ -148,7 +148,7 @@ function isExcerpt(v: unknown): boolean {
   )
 }
 
-const MATCHED_FIELDS = ['title', 'analysis', 'transcript']
+const MATCHED_FIELDS = ['title', 'channel', 'analysis', 'transcript']
 
 function isResult(v: unknown): boolean {
   return (
@@ -161,6 +161,7 @@ function isResult(v: unknown): boolean {
     isStringOrNull(v.unavailable) &&
     Array.isArray(v.matched_in) &&
     v.matched_in.every((f) => typeof f === 'string' && MATCHED_FIELDS.includes(f)) &&
+    (v.channel_match === null || (Array.isArray(v.channel_match) && v.channel_match.every(isSpan))) &&
     Array.isArray(v.excerpts) &&
     v.excerpts.every(isExcerpt)
   )

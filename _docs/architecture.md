@@ -435,7 +435,11 @@ an ingest that holds its job lock takes `KEY SHARE` on the channel through the
 `videos` foreign key, and `FOR UPDATE` would deadlock with it, while `FOR NO KEY
 UPDATE` still conflicts with the `FOR SHARE` guards. Then come the active backfill
 request, the channel's jobs by `id`, its `videos` rows by `video_id`, and last the
-row delete of `channels`. The unfollow guards above find no row once it is gone and
+row delete of `channels`. A rename (`PATCH /channels/{id}`, #449) or a YouTube title
+refresh that really changes the display name takes the channel row (the `UPDATE`'s
+own lock, `FOR NO KEY UPDATE`) and then, in its trigger (#455), the channel's
+`videos` rows `FOR KEY SHARE` by `video_id`: the same order as above, and it
+conflicts only with a row delete of a video, which it then skips. The unfollow guards above find no row once it is gone and
 write nothing. The synchronous backfill, the planner's backfill slice, the catalog
 snapshot write and `POST /channels/{id}/catalog/process` read the row `FOR SHARE`
 too, requiring only that it exists (active or not), and raise
@@ -749,9 +753,9 @@ the SPA.
 Search (#111) matches more than the transcript, so a second table holds one
 combined, weighted vector per video. A generated column cannot read other
 tables, so `search_docs.fts` is a plain column kept in sync by the database
-(triggers on `videos`, `transcripts` and `analyses`; the `analyses` one is a
-deferred constraint trigger that fires at commit, after topics and claims are
-inserted). It is created by migration `0010_search_docs`:
+(triggers on `videos`, `transcripts`, `analyses` and, since #455, `channels`; the
+`analyses` one is a deferred constraint trigger that fires at commit, after topics
+and claims are inserted). It is created by migration `0010_search_docs`:
 
 ```sql
 CREATE TABLE search_docs (
@@ -766,6 +770,21 @@ CREATE INDEX search_docs_fts_idx ON search_docs USING GIN (fts);
 ```
 
 Query weights are `'{0.1, 0.2, 0.4, 1.0}'` (D, C, B, A).
+
+Channel names (#455, migration `0029_search_channel_name`): `refresh_search_doc`
+also reads `channels` and adds the display name, `COALESCE(custom_title, title)`
+(the rule of `display_name_sql`, #449), at weight B, shared with the TL;DR (all
+four labels are taken), English. It is never part of `analysis_text`. A NULL name
+or a video with no channel adds nothing. `channels_search_docs_trg` fires `AFTER
+UPDATE OF title, custom_title` only when either value really changes (`WHEN ... IS
+DISTINCT FROM`, so the daily title refresh of #446 writes nothing when the title is
+unchanged) and re-runs `refresh_search_doc` for the channel's videos in the same
+transaction, after locking them `FOR KEY SHARE` in `video_id` order (a video
+deleted meanwhile is skipped). `videos_search_docs_trg` now fires on `UPDATE OF
+title, description, channel_id`, so a stub that gets its channel later is
+re-indexed. Deleting a channel needs no cleanup (its videos go first and
+`search_docs` cascades); unfollowing keeps the videos findable by the name. The
+migration rebuilds every row.
 
 Highlighted excerpts for title and analysis matches (#169, migration
 `0022_search_analysis_text`): `search_docs.analysis_text TEXT NOT NULL DEFAULT ''`
@@ -1274,7 +1293,7 @@ separated per D13.
 | `GET` | `/channels` | paginated channel list, powers the Library channel filter and the Channels page: `{items: [{channel_id, title, youtube_title, custom_title, active, video_count, added_at, decoded_count, youtube_video_count, youtube_checked_at, has_logo}], total, offset, limit}` (#119, #446). `video_count` counts the channel's `videos` rows; `decoded_count` those with at least one `analyses` row (the Library's `done`); `youtube_video_count` is what YouTube's uploads playlist listed at `youtube_checked_at` (`null` until read; it includes Shorts and live streams and excludes private and members-only videos, so it can differ from the channel page); `has_logo` is `logo_image IS NOT NULL`. No image bytes are read, and the list stays two statements however large `limit` is (#449) `title` is the display name, `COALESCE(custom_title, title)`, and the list is ordered by it (`ASC NULLS LAST, channel_id ASC`, inner and outer query); `youtube_title` and `custom_title` (string or null) are the two parts |
 | `GET` | `/channels/{id}/logo` | the saved logo bytes with the stored `Content-Type`, `Cache-Control: public, max-age=3600` and `X-Content-Type-Options: nosniff` (nginx adds no headers under `/api/`); `404` with one fixed body for an unknown channel and for one without a logo, `422` for a malformed ID; never a redirect to Google, so the CSP's `img-src 'self'` covers it (#446) |
 | `GET` | `/channels/{id}` | one channel, active or not: `{channel_id, title, youtube_title, custom_title, active, monitor_from, added_at, video_count}` (`video_count` counts its `videos` rows as `GET /channels` does); no subprocess, no write; `404` unknown, `422` malformed ID (#235) (#449) `title` is the display name; `youtube_title` and `custom_title` (string or null) are the two parts |
-| `PATCH` | `/channels/{id}` | body `{custom_title: string or null}` (#449), JSON only (`415` otherwise), strict with extra keys forbidden: names the channel or, with `null`, an empty string or whitespace, resets it. The string is trimmed at both ends (spaces, other non-control whitespace and tab), internal whitespace is kept, Unicode is allowed, and at most `MAX_CHANNEL_NAME_CHARS` (100, a module constant read per request) code points are kept after trimming; any other control character (Unicode category Cc, NUL included) anywhere is a `422`, never a reset. Every `422` has one fixed message per cause and never echoes the submitted value. `404` with the fixed `CHANNEL_NOT_REGISTERED` body for an unknown channel, `422` for a malformed or percent-encoded ID. Answers `200` with the object of `GET /channels/{id}`. One `UPDATE channels SET custom_title = ... WHERE channel_id = ... RETURNING ...`, never an upsert, so a channel deleted concurrently answers `404` and is not recreated; it takes only that row lock and adds nothing to the lock order in section 4. Works for an unfollowed channel and a stub channel without a title. Logs one `channel.renamed` line with `channel_id` and `reset`, never the name |
+| `PATCH` | `/channels/{id}` | body `{custom_title: string or null}` (#449), JSON only (`415` otherwise), strict with extra keys forbidden: names the channel or, with `null`, an empty string or whitespace, resets it. The string is trimmed at both ends (spaces, other non-control whitespace and tab), internal whitespace is kept, Unicode is allowed, and at most `MAX_CHANNEL_NAME_CHARS` (100, a module constant read per request) code points are kept after trimming; any other control character (Unicode category Cc, NUL included) anywhere is a `422`, never a reset. Every `422` has one fixed message per cause and never echoes the submitted value. `404` with the fixed `CHANNEL_NOT_REGISTERED` body for an unknown channel, `422` for a malformed or percent-encoded ID. Answers `200` with the object of `GET /channels/{id}`. One `UPDATE channels SET custom_title = ... WHERE channel_id = ... RETURNING ...`, never an upsert, so a channel deleted concurrently answers `404` and is not recreated; it takes that row lock and, when the display name changes, the channel's `videos` rows `FOR KEY SHARE` by `video_id` in the search trigger (#455), the order of section 4 (channel row, then videos), and re-indexes those videos in the same transaction. Works for an unfollowed channel and a stub channel without a title. Logs one `channel.renamed` line with `channel_id` and `reset`, never the name |
 | `POST` | `/channels/{id}/unfollow` | body `{}`, JSON only (`415` otherwise); unfollow and keep the videos (#235). In one transaction, channel row first: `active = false`, poll health and feed-gap columns reset, and the channel's pending or running backfill request ended exactly as `backfill/cancel` does. Answers `200` `{channel_id, active: false, changed, backfill: {backfill_id, cancelled_jobs} \| null}`; `changed: false` and nothing else written for an already inactive channel (an ad-hoc stub's request is still ended), so repeating is safe. Videos, transcripts, analyses, tombstones, the catalog snapshot and every other job are untouched. `POST /channels` follows it again, forward-only from `now()`. `404` unknown, `422` malformed ID. Deleting the channel with its videos is #339 |
 | `DELETE` | `/channels/{id}` | delete the channel and every video of it, whatever the `origin` (`rss`, `backfill` or `adhoc`), in one transaction (#339). Each video gets exactly what `POST /videos/delete` does (tombstone, derived data, jobs per #303), through the shared repository function without `MAX_BULK_DELETE`; the active backfill request is ended with the #116 rule first, all of the channel's `backfill_requests` rows are deleted, `channel_catalog_entries` go by their cascade, then the `channels` row. Lock order: channel row `FOR NO KEY UPDATE`, active request, jobs by `id`, `videos` by `video_id`, the row delete (the lock-order note in section 4). Answers `200` `{channel_id, deleted_videos, cancelled_backfill: {backfill_id, cancelled_jobs} \| null}`; media files are unlinked after the commit as in `POST /videos/delete`. Tombstones keep the owner rule: following the channel again and backfilling does not bring the videos back, only an explicit `POST /videos` does. `404` unknown, `422` for a malformed or percent-encoded ID, `503` on a database failure with nothing changed |
 | `POST` | `/channels/{id}/backfill` | `{limit, dry_run}`; priority `-10` (D9b) |
@@ -1293,7 +1312,7 @@ separated per D13.
 | `GET` | `/videos/{id}/analysis-estimate` | estimated USD cost of the LLM analysis per model (#153): `{video_id, summarizer, transcript_chars, batch, estimates: [{model, state, cost_usd, reason, samples}]}`; `state` is `estimated`, `unknown` (with `reason` `no_transcript`, `no_cost_samples` or `no_price`) or `free`; see section 10 |
 | `GET` | `/videos/{id}/transcript` | paginated segments |
 | `GET` | `/videos/{id}/render` | **server-side HTML render** (D12c) (#449) the page meta line shows the channel's display name, HTML-escaped |
-| `GET` | `/search?q=` | FTS over `search_docs` (title, latest analysis, preferred transcript); `matched_in` and transcript `ts_headline` excerpts. Transcript search uses a mapped built-in PostgreSQL configuration or `simple`; with `simple`, exact whole runs/tokens can match, but text inside an unspaced run cannot unless whitespace or punctuation creates a token boundary (#167). (#449) `channel_title` is the channel's display name, `COALESCE(custom_title, title)` |
+| `GET` | `/search?q=` | FTS over `search_docs` (title, channel display name, latest analysis, preferred transcript); `matched_in` (`title`, `channel`, `analysis`, `transcript`, in that order, each read from the source text, not from the weight labels) and transcript `ts_headline` excerpts. (#455) A channel-name hit has no excerpt; `channel_match` is the display name as `{text, match}` spans with the query words marked, non-null exactly when `channel` is in `matched_in`. The visible name is the searched name: a custom name hides the YouTube title. Transcript search uses a mapped built-in PostgreSQL configuration or `simple`; with `simple`, exact whole runs/tokens can match, but text inside an unspaced run cannot unless whitespace or punctuation creates a token boundary (#167). (#449) `channel_title` is the channel's display name, `COALESCE(custom_title, title)` |
 | `GET` | `/ops/channels` | current poll health plus nullable feed-gap state; strict `failing` or `attention` filter (mutually exclusive), failures first, then oldest gaps, then healthy channels (#449) `title` is the display name, also in the `ORDER BY` tie-break |
 | `GET` | `/ops/jobs` | filter by state/kind — powers Ops view. Each row carries `cancel_overdue` (boolean, required, #411): `state = 'running' AND cancel_requested_at IS NOT NULL AND now() - cancel_requested_at > CANCEL_OVERDUE_SEC`, computed in the same read with the database clock; `false` for every other state, including a `done` job with a stale request and a `dead` / `CANCELLED` one. `active_job` of `GET /videos/{id}` (and of the library items) carries the same flag |
 | `POST` | `/ops/jobs/{id}/retry` | resurrect a dead job |
@@ -1465,7 +1484,10 @@ web/src/
   shows it by reading the field it read before; only the Channels page reads `youtube_title` and `custom_title`
   (the placeholder, the "YouTube title" line, Reset name). After a rename the queries `channels`, `channel`,
   `videos`, `video`, `search`, `deleted-videos` and `ops` are invalidated. Migration `0028` adds the column
-  (`docker compose run --rm migrate`; apply it before the new API image serves traffic).
+  (`docker compose run --rm migrate`; apply it before the new API image serves traffic). A rename also
+  re-indexes search in the same transaction (#455): migration `0029` is applied the same way and rebuilds
+  the search index for every video; the result's `Channel` label and the `<mark>` in the channel name
+  come from `matched_in` and `channel_match`.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

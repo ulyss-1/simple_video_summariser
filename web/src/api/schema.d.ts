@@ -1718,6 +1718,8 @@ export interface components {
         SearchResult: {
             /** Channel Id */
             channel_id: string | null;
+            /** Channel Match */
+            channel_match: components["schemas"]["SpanOut"][] | null;
             /** Channel Title */
             channel_title: string | null;
             /** Duration Sec */
@@ -1725,7 +1727,7 @@ export interface components {
             /** Excerpts */
             excerpts: components["schemas"]["ExcerptOut"][];
             /** Matched In */
-            matched_in: ("title" | "analysis" | "transcript")[];
+            matched_in: ("title" | "channel" | "analysis" | "transcript")[];
             /** Published At */
             published_at: string | null;
             /** Title */

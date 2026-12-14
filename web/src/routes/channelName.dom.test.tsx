@@ -86,6 +86,7 @@ const answers: Record<string, unknown> = {
         unavailable: null,
         transcript_source: "whisper",
         matched_in: ["transcript"],
+        channel_match: null,
         excerpts: [
           { spans: [{ text: "zebra", match: true }], start_sec: null },
         ],

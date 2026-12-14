@@ -200,6 +200,7 @@ describe('isSearchPage', () => {
         unavailable: null,
         transcript_source: 'whisper',
         matched_in: ['title', 'transcript'],
+        channel_match: null,
         excerpts: [{ spans: [{ text: 'a', match: true }], start_sec: 3 }],
       },
     ],
@@ -211,6 +212,15 @@ describe('isSearchPage', () => {
   it('accepts a well-formed page', () => {
     expect(isSearchPage(ok)).toBe(true)
     expect(isSearchPage({ ...ok, results: [] })).toBe(true)
+  })
+
+  it('accepts a channel hit: the channel value and a span list', () => {
+    const channel = {
+      ...ok.results[0],
+      matched_in: ['channel'],
+      channel_match: [{ text: 'Acme', match: true }, { text: ' Labs', match: false }],
+    }
+    expect(isSearchPage({ ...ok, results: [channel] })).toBe(true)
   })
 
   it.each([
@@ -226,6 +236,9 @@ describe('isSearchPage', () => {
     ['title number', { ...ok, results: [{ ...ok.results[0], title: 5 }] }],
     ['matched_in missing', { ...ok, results: [{ ...ok.results[0], matched_in: undefined }] }],
     ['matched_in unknown value', { ...ok, results: [{ ...ok.results[0], matched_in: ['description'] }] }],
+    ['channel_match missing', { ...ok, results: [{ ...ok.results[0], channel_match: undefined }] }],
+    ['channel_match not an array', { ...ok, results: [{ ...ok.results[0], channel_match: 'Acme' }] }],
+    ['channel_match span malformed', { ...ok, results: [{ ...ok.results[0], channel_match: [{ text: 1, match: true }] }] }],
     ['excerpts missing', { ...ok, results: [{ ...ok.results[0], excerpts: undefined }] }],
     ['excerpt not an object', { ...ok, results: [{ ...ok.results[0], excerpts: ['x'] }] }],
     ['start_sec a string', { ...ok, results: [{ ...ok.results[0], excerpts: [{ spans: [], start_sec: '1' }] }] }],

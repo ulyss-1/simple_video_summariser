@@ -18,6 +18,7 @@ type Result = SearchPage['results'][number]
 // "Summary" covers TL;DR, topics, claims and the description (one tsvector weight, #168).
 const MATCHED_LABELS: Record<Result['matched_in'][number], string> = {
   title: 'Title',
+  channel: 'Channel',
   analysis: 'Summary',
   transcript: 'Transcript',
 }
@@ -206,13 +207,22 @@ function nonEmpty(s: string | null): string | null {
 function ResultItem({ result: r }: { result: Result }) {
   const fragments = excerptFragments(r.excerpts)
   const channel = nonEmpty(r.channel_title) ?? nonEmpty(r.channel_id) ?? 'Unknown channel'
+  // The matched words of the display name (#455); plain text when the channel did not match.
+  const channelSpans = (r.channel_match ?? []).filter((s) => s.text !== '')
   return (
     <li className="search__result card">
       <h3 className="search__title">
         <Link to={`/videos/${encodeURIComponent(r.video_id)}`}>{nonEmpty(r.title) ?? r.video_id}</Link>
       </h3>
       <div className="muted">
-        <span>{channel}</span> · <span>{publishedDate(r.published_at) ?? 'Date unknown'}</span>
+        <span>
+          {channelSpans.length > 0
+            ? channelSpans.map((span, j) =>
+                span.match ? <mark key={j}>{span.text}</mark> : <Fragment key={j}>{span.text}</Fragment>,
+              )
+            : channel}
+        </span>{' '}
+        · <span>{publishedDate(r.published_at) ?? 'Date unknown'}</span>
         {r.unavailable !== null && (
           <>
             {' '}

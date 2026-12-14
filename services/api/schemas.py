@@ -375,8 +375,11 @@ class ExcerptOut(BaseModel):
 class SearchResult(VideoFields):
     #: ``None`` when the video matched on its title or analysis and has no transcript.
     transcript_source: str | None
-    matched_in: list[Literal["title", "analysis", "transcript"]]
+    matched_in: list[Literal["title", "channel", "analysis", "transcript"]]
     excerpts: list[ExcerptOut]
+    #: The channel's display name with the query words marked (#455); non-null
+    #: exactly when ``"channel"`` is in ``matched_in``.
+    channel_match: list[SpanOut] | None
 
 
 class SearchPage(BaseModel):
@@ -406,6 +409,11 @@ def search_page(page: RepoSearchPage, *, limit: int, offset: int) -> SearchPage:
                     )
                     for e in hit.excerpts
                 ],
+                channel_match=(
+                    None
+                    if hit.channel_match is None
+                    else [SpanOut(text=span.text, match=span.match) for span in hit.channel_match]
+                ),
             )
             for hit in page.results
         ],

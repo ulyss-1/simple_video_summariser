@@ -3,8 +3,9 @@
 ``search_transcripts`` matches ``search_docs.fts`` (GIN index
 ``search_docs_fts_idx``). That
 vector is materialised per video by the database (migration 0010): title (weight
-A), latest analysis TL;DR (B), topics and claims (C), the video description (C,
-English, migration 0015, #168) and the preferred transcript (D). Only a video's preferred transcript counts: the one with the
+A), the channel's display name (B, English, migration 0029, #455), latest analysis
+TL;DR (B), topics and claims (C), the video description (C, English, migration 0015,
+#168) and the preferred transcript (D). Only a video's preferred transcript counts: the one with the
 lowest ``transcript_rank(source)`` (D2), the same one ``get_best_transcript``
 returns. Results are ranked by ``ts_rank_cd`` with explicit weights and length
 normalisation, then ``published_at`` (newest first, nulls last), then
@@ -20,8 +21,11 @@ English stem of a word matches another language's transcript. A row is admitted 
 a lexeme in a source exactly when that source is in ``matched_in`` and its
 excerpts are highlighted: ``matched_in`` and the headlines use the same per-source
 queries as the filter. ``matched_in`` says which sources contain a query lexeme,
-derived from the weights stored in the vector (``ts_filter``), for the page's
-rows only. The rank (``ts_rank_cd``) uses both queries over the whole vector, for
+for the page's rows only: ``transcript`` from the weight D of the vector
+(``ts_filter``), the other three from the lexeme overlap of the English query with
+the source text itself (``videos.title``, the channel display name, ``analysis_text``),
+because only four weight labels exist and B is shared by the channel name and the
+TL;DR, so no flag can be read from a label. The rank (``ts_rank_cd``) uses both queries over the whole vector, for
 admitted rows only.
 
 ``q`` is only ever a bound parameter, and ``websearch_to_tsquery`` never
@@ -34,7 +38,15 @@ Title and analysis excerpts (#169): ``ts_headline`` with the English query over
 description, materialised by ``refresh_search_doc``, migration 0016, so the
 latest-analysis selection lives in one place), each only when that source is in
 ``matched_in``, through the same marker, strip and ``<>&`` protection, with
-``start_sec`` ``None``. Order: title, analysis, transcript.
+``start_sec`` ``None``. Order: title, analysis, transcript. A channel hit adds no
+excerpt: ``SearchHit.channel_match`` holds the whole display name as spans with the
+query words marked (``ts_headline`` with ``HighlightAll``, same marker, strip and
+protection), set exactly when ``"channel"`` is in ``matched_in``. The display name is
+``display_name_sql('c')`` (#449): a custom name hides the YouTube title, so only the
+visible name is searchable. A channel renamed or retitled re-indexes its videos in the
+same transaction (``channels_search_docs_trg``). Limit: the name is tokenised with the
+English configuration, so a name made only of stop words (``The Who``) is never found,
+for the same reason a stop-word query returns nothing.
 
 Excerpts (#110) are windows over the preferred transcript's ``segments``: one
 segment whose text matches, or two adjacent segments that match only when
@@ -194,13 +206,19 @@ page AS (
 )
 SELECT page.video_id, page.title, page.channel_id, page.channel_title,
        page.published_at, page.duration_sec, page.unavailable, t.source,
-       m.in_title, m.in_analysis, m.in_transcript, w.windows,
+       m.in_title, m.in_channel, m.in_analysis, m.in_transcript, w.windows,
        CASE WHEN m.in_title THEN ts_headline(
            'english',
            translate(translate(page.title, {_STRIPPED}, ''), '<>&', {_PROTECTED}),
            r.en,
            {_HEADLINE_ARGS}
        ) END AS title_headline,
+       CASE WHEN m.in_channel THEN ts_headline(
+           'english',
+           translate(translate(page.channel_title, {_STRIPPED}, ''), '<>&', {_PROTECTED}),
+           r.en,
+           'StartSel=' || chr(1) || ', StopSel=' || chr(2) || ', HighlightAll=true'
+       ) END AS channel_headline,
        CASE WHEN m.in_analysis THEN ts_headline(
            'english',
            translate(translate(page.analysis_text, {_STRIPPED}, ''), '<>&', {_PROTECTED}),
@@ -220,8 +238,12 @@ CROSS JOIN LATERAL (
     SELECT tsquery_positive_lexemes(r.en) AS en, tsquery_positive_lexemes(r.own) AS own
 ) lx
 CROSS JOIN LATERAL (
-    SELECT tsvector_to_array(ts_filter(page.fts, '{{a}}')) && lx.en AS in_title,
-           tsvector_to_array(ts_filter(page.fts, '{{b,c}}')) && lx.en AS in_analysis,
+    SELECT tsvector_to_array(to_tsvector('english', coalesce(page.title, ''))) && lx.en
+               AS in_title,
+           tsvector_to_array(to_tsvector('english', coalesce(page.channel_title, '')))
+               && lx.en AS in_channel,
+           tsvector_to_array(to_tsvector('english', page.analysis_text)) && lx.en
+               AS in_analysis,
            tsvector_to_array(ts_filter(page.fts, '{{d}}')) && lx.own AS in_transcript
 ) m
 LEFT JOIN transcripts t ON t.id = page.transcript_id
@@ -260,9 +282,12 @@ class SearchHit:
     duration_sec: int | None
     unavailable: str | None
     transcript_source: str | None
-    #: Where the query matched, in the fixed order title, analysis, transcript.
-    matched_in: tuple[Literal["title", "analysis", "transcript"], ...]
+    #: Where the query matched, in the fixed order title, channel, analysis, transcript.
+    matched_in: tuple[Literal["title", "channel", "analysis", "transcript"], ...]
     excerpts: tuple[Excerpt, ...]
+    #: The display name with the query words marked; set exactly when ``"channel"``
+    #: is in ``matched_in`` (#455).
+    channel_match: tuple[Span, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,11 +326,13 @@ def _has_positive_term(conn: psycopg.Connection[Any], query: str) -> bool:
 
 def _hit(row: tuple[Any, ...]) -> SearchHit:
     (video_id, title, channel_id, channel_title, published_at, duration_sec, unavailable,
-     source, in_title, in_analysis, in_transcript, windows, title_headline, analysis_headline,
-     headline) = row
-    matched_in: list[Literal["title", "analysis", "transcript"]] = []
+     source, in_title, in_channel, in_analysis, in_transcript, windows, title_headline,
+     channel_headline, analysis_headline, headline) = row
+    matched_in: list[Literal["title", "channel", "analysis", "transcript"]] = []
     if in_title:
         matched_in.append("title")
+    if in_channel:
+        matched_in.append("channel")
     if in_analysis:
         matched_in.append("analysis")
     if in_transcript:
@@ -325,7 +352,13 @@ def _hit(row: tuple[Any, ...]) -> SearchHit:
             + _excerpts(analysis_headline or "")
             + (_window_excerpts(windows) or _excerpts(headline or ""))
         ),
+        channel_match=_channel_spans(channel_headline) if in_channel else None,
     )
+
+
+def _channel_spans(headline: str | None) -> tuple[Span, ...]:
+    # ``HighlightAll`` returns the whole display name, so nothing is cut or trimmed.
+    return _spans(headline or "")
 
 
 def _window_excerpts(windows: Any) -> tuple[Excerpt, ...]:
