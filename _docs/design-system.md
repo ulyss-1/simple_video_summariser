@@ -692,7 +692,15 @@ Not design decisions, just drift to fix or settle when styling lands:
 - **Leftovers:** `src/App.tsx` (an `<h1>ytdigest</h1>`) is used only by its
   own test. architecture.md §9 names `ClaimList.tsx`, but the file is
   `components/ClaimItem.tsx`.
-- **Wide tables** (Ops jobs, Compare) have no narrow-screen layout.
+- **Wide tables** (Ops jobs, Compare) have no narrow-screen layout; they scroll
+  sideways inside their own region. Ops jobs columns, in order: Job, Video,
+  Kind, State, Progress, Attempts, Error class, Time, Actions, Last error
+  (Actions before the long error text, #461).
+- **Buttons in table cells:** a button whose label is a short verb (Retry,
+  Cancel processing, Restore) does not wrap: `white-space: nowrap` with
+  `overflow-wrap: normal`, so the cell widens instead (Library, Recently
+  deleted and Ops jobs tables). "Show full error" is prose-length and may
+  wrap between words, never inside one.
 
 ---
 

@@ -437,6 +437,43 @@ describe('queue depth', () => {
   })
 })
 
+describe('jobs table column order (#461)', () => {
+  const HEADERS = ['Job', 'Video', 'Kind', 'State', 'Progress', 'Attempts', 'Error class', 'Time', 'Actions', 'Last error']
+  const headers = () => within(jobsTable()).getAllByRole('columnheader').map((h) => h.textContent)
+  const cellUnder = (id: number, header: string) => rowFor(id).cells[headers().indexOf(header)] as HTMLTableCellElement
+
+  it('puts Actions before Last error', async () => {
+    stubFetch(api({ jobs: () => list([job(1)]) }))
+    await mount()
+    expect(headers()).toEqual(HEADERS)
+  })
+
+  it('keeps each body cell under its own header', async () => {
+    const items = [
+      job(1, { last_error: 'boom happened' }),
+      job(2, { state: 'done', last_error: null, error_class: null }),
+      job(3, { last_error: null }),
+      job(4, { state: 'done', last_error: 'old failure' }),
+    ]
+    stubFetch(api({ jobs: () => list(items) }))
+    await mount()
+    for (const r of bodyRows()) expect((r as HTMLTableRowElement).cells).toHaveLength(HEADERS.length)
+    const actions1 = within(cellUnder(1, 'Actions'))
+    const error1 = within(cellUnder(1, 'Last error'))
+    expect(actions1.getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(actions1.queryByRole('button', { name: 'Show full error' })).toBeNull()
+    expect(error1.getByText('boom happened')).toBeTruthy()
+    expect(error1.getByRole('button', { name: 'Show full error' })).toBeTruthy()
+    expect(error1.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(within(cellUnder(3, 'Actions')).getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(cellUnder(3, 'Last error').textContent).toBe('—')
+    expect(cellUnder(2, 'Actions').textContent).toBe('')
+    expect(cellUnder(2, 'Last error').textContent).toBe('—')
+    expect(within(cellUnder(4, 'Actions')).queryByRole('button')).toBeNull()
+    expect(within(cellUnder(4, 'Last error')).getByText('old failure')).toBeTruthy()
+  })
+})
+
 describe('job rows', () => {
   it('lists rows in API order, untouched, with every documented field', async () => {
     const items = [
