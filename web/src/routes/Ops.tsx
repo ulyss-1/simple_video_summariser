@@ -219,8 +219,8 @@ export function Ops() {
                     <th scope="col">Attempts</th>
                     <th scope="col">Error class</th>
                     <th scope="col">Time</th>
-                    <th scope="col">Last error</th>
                     <th scope="col">Actions</th>
+                    <th scope="col">Last error</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -559,24 +559,6 @@ function JobRow({
         <span>{formatUtc(finished ? j.finished_at : j.created_at)}</span> <small className="muted">{finished ? 'finished' : 'created'}</small>
       </td>
       <td>
-        {collapsed === null ? (
-          '—'
-        ) : (
-          <>
-            {expanded ? (
-              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxWidth: '100%', overflow: 'auto' }}>
-                {j.last_error}
-              </pre>
-            ) : (
-              <span>{collapsed}</span>
-            )}{' '}
-            <button className="btn" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-              {expanded ? 'Hide' : 'Show full error'}
-            </button>
-          </>
-        )}
-      </td>
-      <td>
         {j.state === 'dead' &&
           (confirming ? (
             <div className="ops__confirm">
@@ -655,6 +637,24 @@ function JobRow({
             </button>
           ))}
         <span aria-live="polite">{message}</span>
+      </td>
+      <td>
+        {collapsed === null ? (
+          '—'
+        ) : (
+          <>
+            {expanded ? (
+              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxWidth: '100%', overflow: 'auto' }}>
+                {j.last_error}
+              </pre>
+            ) : (
+              <span>{collapsed}</span>
+            )}{' '}
+            <button className="btn" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? 'Hide' : 'Show full error'}
+            </button>
+          </>
+        )}
       </td>
     </tr>
   )
