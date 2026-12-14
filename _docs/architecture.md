@@ -1429,6 +1429,11 @@ web/src/
   `GET /videos/{id}/analysis-estimate`: one row per model, each `estimated`
   (flagged as an estimate in USD), `unknown` (with a reason sentence) or `free`;
   the page renders the typed state and computes nothing (design-system 7.7).
+- **List controls keep the scroll; paging scrolls to the list top (#460).**
+  A control that only changes how a list is shown passes
+  `preventScrollReset` (`KEEP_SCROLL` in `lib/scroll.ts`), so `ScrollRestoration`
+  in `Shell` does not jump to the page top; paging passes it too and calls
+  `showListTop` on the list's first element. Back and Forward still restore.
 - **Types generated from OpenAPI** at build time; a backend contract change
   fails the frontend build rather than surfacing at runtime (D12).
 - **Channel catalog (#242).** `/channels/add` registers a channel

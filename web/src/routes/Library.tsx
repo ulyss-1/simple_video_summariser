@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { KEEP_SCROLL, showListTop } from '../lib/scroll'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { AddVideoForm } from '../components/AddVideoForm'
 import { AddVideosForm } from '../components/AddVideosForm'
@@ -142,8 +143,14 @@ export function Library() {
     })
   }
 
+  // A view control keeps the scroll position; paging scrolls to the list top (#460).
   const go = (patch: Partial<LibraryState>) => {
-    setParams(toSearchParams({ ...state, page: 1, ...patch }))
+    setParams(toSearchParams({ ...state, page: 1, ...patch }), KEEP_SCROLL)
+  }
+  const resultsRef = useRef<HTMLParagraphElement>(null)
+  const goPage = (page: number) => {
+    go({ page })
+    showListTop(resultsRef.current)
   }
 
   const sortBy = (sort: VideoSort) => go({ sorts: pressHeader(state.sorts, sort) })
@@ -190,7 +197,7 @@ export function Library() {
         seenTitles={seenTitles}
         onChange={go}
         onClearAll={() =>
-          setParams(toSearchParams({ ...state, channels: [], from: null, to: null, statuses: [], page: 1 }))
+          setParams(toSearchParams({ ...state, channels: [], from: null, to: null, statuses: [], page: 1 }), KEEP_SCROLL)
         }
       />
 
@@ -265,7 +272,7 @@ export function Library() {
               Loading…
             </p>
           ) : null}
-          <p className="muted" role="status" aria-label="Results" aria-live="polite">
+          <p ref={resultsRef} className="muted" role="status" aria-label="Results" aria-live="polite">
             {data !== undefined && data.items.length > 0
               ? `${offset + 1}–${offset + data.items.length} of ${data.total}`
               : ''}
@@ -280,7 +287,11 @@ export function Library() {
           {pastEnd && (
             <p>
               <span>No videos on this page</span>{' '}
-              <Link to={{ search: toSearchParams({ ...state, page: lastPage }).toString() }}>
+              <Link
+                to={{ search: toSearchParams({ ...state, page: lastPage }).toString() }}
+                preventScrollReset
+                onClick={() => showListTop(resultsRef.current)}
+              >
                 Go to the last page
               </Link>
             </p>
@@ -422,7 +433,7 @@ export function Library() {
               className="btn"
               type="button"
               disabled={state.page <= 1 || switching || reversed}
-              onClick={() => go({ page: state.page - 1 })}
+              onClick={() => goPage(state.page - 1)}
             >
               Previous
             </button>
@@ -430,7 +441,7 @@ export function Library() {
               className="btn btn--primary"
               type="button"
               disabled={!hasNext || switching || reversed}
-              onClick={() => go({ page: state.page + 1 })}
+              onClick={() => goPage(state.page + 1)}
             >
               Next
             </button>

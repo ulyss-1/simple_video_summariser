@@ -6,6 +6,7 @@ import { isRestoreConflict, restoreErrorMessage, useDeletedVideos } from '../hoo
 import { useSubmitVideo } from '../hooks/useSubmitVideo'
 import { ApiError } from '../hooks/useVideos'
 import { canonicalVideoUrl } from '../lib/channelCatalog'
+import { KEEP_SCROLL, showListTop } from '../lib/scroll'
 import { formatUtc } from '../lib/ops'
 
 type DeletedVideoItem = components['schemas']['DeletedVideoItem']
@@ -41,7 +42,11 @@ export function RecentlyDeleted({ pageSize = DELETED_PAGE_SIZE }: { pageSize?: n
   const pastEnd = data !== undefined && data.total > 0 && data.items.length === 0
   const lastPage = data === undefined ? 1 : Math.max(1, Math.ceil(data.total / pageSize))
   const hasNext = data !== undefined && offset + data.items.length < data.total
-  const goTo = (n: number) => setParams(n <= 1 ? {} : { page: String(n) })
+  const resultsRef = useRef<HTMLParagraphElement>(null)
+  const goTo = (n: number) => {
+    setParams(n <= 1 ? {} : { page: String(n) }, KEEP_SCROLL)
+    showListTop(resultsRef.current)
+  }
 
   return (
     <section className="page">
@@ -72,7 +77,7 @@ export function RecentlyDeleted({ pageSize = DELETED_PAGE_SIZE }: { pageSize?: n
               Loading…
             </p>
           ) : null}
-          <p className="muted" role="status" aria-label="Results" aria-live="polite">
+          <p ref={resultsRef} className="muted" role="status" aria-label="Results" aria-live="polite">
             {data !== undefined && data.items.length > 0
               ? `${offset + 1}–${offset + data.items.length} of ${data.total}`
               : ''}

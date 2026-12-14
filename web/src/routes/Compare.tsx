@@ -139,7 +139,7 @@ function Comparison({ runs }: { runs: AnalysisRun[] }) {
   })
 
   const choose = (a: number | null, b: number | null) => {
-    setParams(withSelection(a, b))
+    setParams(withSelection(a, b), { preventScrollReset: true })
   }
   const pick = (side: 'a' | 'b', raw: string) => {
     const id = parseAnalysisParam([raw])
