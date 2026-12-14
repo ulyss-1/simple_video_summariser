@@ -1251,7 +1251,7 @@ def test_the_sql_itself_returns_at_most_three_windows(conn: psycopg.Connection[A
     _segments(conn, "sqlwin00001", [(i, f"zebra n{i}") for i in range(7)])
     [row] = conn.execute(SEARCH_SQL, {"q": "zebra", "offset": 0, "limit": 5}).fetchall()
 
-    windows = row[-4]
+    windows = row[-5]
 
     assert [w[0] for w in windows] == sorted(w[0] for w in windows)
     assert len(windows) == 3
@@ -1560,3 +1560,161 @@ def test_hostile_analysis_text_cannot_forge_a_match_or_inject(
     [hit] = _search(conn, "zebra").results
 
     _assert_inert(hit.excerpts)
+
+
+# --- channel name (#455) --------------------------------------------------------
+
+
+def _named(
+    conn: psycopg.Connection[Any], channel_id: str, title: str | None, custom: str | None = None
+) -> None:
+    conn.execute(
+        "INSERT INTO channels (channel_id, title, custom_title) VALUES (%s, %s, %s)"
+        " ON CONFLICT (channel_id) DO UPDATE SET title = EXCLUDED.title,"
+        " custom_title = EXCLUDED.custom_title",
+        (channel_id, title, custom),
+    )
+
+
+def _analysis_text(conn: psycopg.Connection[Any], video_id: str) -> str:
+    row = conn.execute(
+        "SELECT analysis_text FROM search_docs WHERE video_id = %s", (video_id,)
+    ).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+def test_a_channel_name_hit_returns_the_video_with_only_channel_in_matched_in(
+    conn: psycopg.Connection[Any],
+) -> None:
+    _named(conn, CH, "Acme Labs")
+    _full(conn, "chn00000001")
+
+    [hit] = _search(conn, "acme").results
+
+    assert hit.video_id == "chn00000001"
+    assert hit.matched_in == ("channel",)
+    assert hit.channel_title == "Acme Labs"
+    assert hit.excerpts == ()
+    assert hit.channel_match == (Span("Acme", True), Span(" Labs", False))
+    assert "acme" not in _analysis_text(conn, "chn00000001").lower()
+
+
+def test_a_tldr_hit_is_not_a_channel_hit_and_a_channel_hit_is_not_an_analysis_hit(
+    conn: psycopg.Connection[Any],
+) -> None:
+    other = "UC" + "t" * 22
+    _named(conn, CH, "Acme Labs")
+    _named(conn, other, "Nothing")
+    _full(conn, "chn00000002")  # channel only
+    _video(conn, "chn00000003", channel_id=other)
+    _analysis(conn, "chn00000003", _transcript(conn, "chn00000003", "plain talk"), "about acme")
+
+    hits = {h.video_id: h for h in _search(conn, "acme").results}
+
+    assert hits["chn00000002"].matched_in == ("channel",)
+    assert hits["chn00000003"].matched_in == ("analysis",)
+    assert hits["chn00000003"].channel_match is None
+
+
+def test_matched_in_order_is_title_channel_analysis_transcript(
+    conn: psycopg.Connection[Any],
+) -> None:
+    _named(conn, CH, "Zebra Club")
+    _full(conn, "chn00000004", title="zebra", tldr="zebra", transcript="zebra")
+
+    [hit] = _search(conn, "zebra").results
+
+    assert hit.matched_in == ("title", "channel", "analysis", "transcript")
+
+
+def test_only_the_visible_name_is_searched(conn: psycopg.Connection[Any]) -> None:
+    _named(conn, CH, "Acme Labs", custom="Globex")
+    _full(conn, "chn00000005")
+
+    assert _ids(_search(conn, "acme")) == []
+    assert _ids(_search(conn, "globex")) == ["chn00000005"]
+
+
+def test_rank_is_title_then_channel_then_topics_then_transcript(
+    conn: psycopg.Connection[Any],
+) -> None:
+    other = "UC" + "u" * 22
+    _named(conn, CH, "Plain Club")
+    _named(conn, other, "Zebra Club")
+    _full(conn, "rk_transcr", transcript="plain zebra words")
+    _full(conn, "rk_topics_", topic=("zebra", "words"))
+    _video(conn, "rk_channel", channel_id=other, title="plain")
+    _full(conn, "rk_title__", title="zebra plain")
+
+    assert _ids(_search(conn, "zebra")) == ["rk_title__", "rk_channel", "rk_topics_", "rk_transcr"]
+
+
+def test_a_channels_videos_come_newest_first(conn: psycopg.Connection[Any]) -> None:
+    _named(conn, CH, "Acme Labs")
+    for day, vid in enumerate(["old00000001", "new00000001"], start=1):
+        _full(conn, vid, published=datetime(2026, 1, day, tzinfo=UTC))
+
+    assert _ids(_search(conn, "acme")) == ["new00000001", "old00000001"]
+
+
+def test_a_channel_name_word_combines_with_a_title_word_and_can_be_excluded(
+    conn: psycopg.Connection[Any],
+) -> None:
+    _named(conn, CH, "Acme Labs")
+    _full(conn, "chn00000006", title="robots at work")
+
+    assert _ids(_search(conn, "acme robots")) == ["chn00000006"]
+    assert _ids(_search(conn, "acme -robots")) == []
+
+
+def test_a_channel_hit_on_a_non_english_video_is_found_by_the_english_side(
+    conn: psycopg.Connection[Any],
+) -> None:
+    _named(conn, CH, "Acme Labs")
+    _video(conn, "chn00000007")
+    _transcript(conn, "chn00000007", "Die Häuser sind alt", language="de")
+
+    [hit] = _search(conn, "acme").results
+
+    assert hit.video_id == "chn00000007"
+    assert hit.matched_in == ("channel",)
+
+
+def test_a_channel_of_stop_words_cannot_be_found(conn: psycopg.Connection[Any]) -> None:
+    _named(conn, CH, "The Who")
+    _full(conn, "chn00000008")
+
+    assert _ids(_search(conn, "the who")) == []
+
+
+HOSTILE_NAME = "zebra <script>alert(1)</script> & \x01fake\x02 \x03 x"
+
+
+def test_a_hostile_channel_name_comes_out_as_plain_text(conn: psycopg.Connection[Any]) -> None:
+    _named(conn, CH, HOSTILE_NAME)
+    _full(conn, "chn00000009")
+
+    [hit] = _search(conn, "zebra").results
+
+    assert hit.channel_match is not None
+    assert [s.text for s in hit.channel_match if s.match] == ["zebra"]
+    text = "".join(s.text for s in hit.channel_match)
+    stripped = HOSTILE_NAME
+    for char in "\x01\x02\x03\ue000":  # the same control characters every headline strips
+        stripped = stripped.replace(char, "")
+    assert text == stripped
+
+
+def test_a_channel_with_many_videos_pages_like_any_other_hit(
+    conn: psycopg.Connection[Any],
+) -> None:
+    _named(conn, CH, "Acme Labs")
+    for i in range(25):
+        _video(conn, f"pg{i:09d}", published=datetime(2026, 1, 1 + i, tzinfo=UTC))
+
+    first = _search(conn, "acme", limit=20)
+    second = _search(conn, "acme", limit=20, offset=20)
+
+    assert (len(first.results), first.has_more) == (20, True)
+    assert (len(second.results), second.has_more) == (5, False)

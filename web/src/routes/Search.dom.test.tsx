@@ -22,6 +22,7 @@ function hit(n: number, over: Partial<SearchResult> = {}): SearchResult {
     unavailable: null,
     transcript_source: 'whisper',
     matched_in: ['transcript'],
+    channel_match: null,
     excerpts: [{ spans: [{ text: `excerpt ${n}`, match: false }], start_sec: null }],
     ...over,
   }
@@ -464,6 +465,16 @@ describe('a result', () => {
       expect(el?.textContent).toBe('Matched in: Transcript')
     })
 
+    it('channel only shows Channel', async () => {
+      const el = await matched(['channel'])
+      expect(el?.textContent).toBe('Matched in: Channel')
+    })
+
+    it('shows Channel between Title and Summary', async () => {
+      const el = await matched(['title', 'channel', 'analysis', 'transcript'])
+      expect(el?.textContent).toBe('Matched in: Title · Channel · Summary · Transcript')
+    })
+
     it('shows every label in the backend order, separated by a middle dot', async () => {
       const el = await matched(['title', 'analysis', 'transcript'])
       expect(el?.textContent).toBe('Matched in: Title · Summary · Transcript')
@@ -518,6 +529,63 @@ describe('a result', () => {
     await mount('/search?q=a')
     expect(screen.getByText('plain words')).toBeTruthy()
     expect(document.querySelector('mark')).toBeNull()
+  })
+
+  describe('a channel-name hit (#455)', () => {
+    const channelHit = (over: Partial<SearchResult> = {}) =>
+      hit(1, {
+        channel_title: 'Acme Labs',
+        matched_in: ['channel'],
+        channel_match: [
+          { text: 'Acme', match: true },
+          { text: ' Labs', match: false },
+        ],
+        excerpts: [],
+        ...over,
+      })
+
+    it('marks the words in the channel name and shows no excerpt paragraph', async () => {
+      stubFetch(() => page([channelHit()]))
+      await mount('/search?q=acme')
+      const item = screen.getByRole('listitem')
+      const channel = item.querySelector('.muted span')
+      expect(channel?.textContent).toBe('Acme Labs')
+      expect(channel?.querySelector('mark')?.textContent).toBe('Acme')
+      expect(item.querySelector('.search__matched')?.textContent).toBe('Matched in: Channel')
+      expect(item.querySelector('p')).toBeNull()
+    })
+
+    it('shows the channel mark together with a transcript excerpt and its timestamp', async () => {
+      stubFetch(() =>
+        page([
+          channelHit({
+            matched_in: ['channel', 'transcript'],
+            excerpts: [{ spans: [{ text: 'acme', match: true }], start_sec: 65 }],
+          }),
+        ]),
+      )
+      await mount('/search?q=acme')
+      const item = screen.getByRole('listitem')
+      expect(item.querySelector('.search__matched')?.textContent).toBe('Matched in: Channel · Transcript')
+      expect(item.querySelectorAll('mark')).toHaveLength(2)
+      expect(within(item).getByRole('link', { name: 'Open at 1:05' })).toBeTruthy()
+    })
+
+    it('shows the name as text, never HTML', async () => {
+      stubFetch(() =>
+        page([channelHit({ channel_match: [{ text: '<b>Acme</b>', match: true }], channel_title: '<b>Acme</b>' })]),
+      )
+      await mount('/search?q=acme')
+      expect(document.querySelector('b')).toBeNull()
+      expect(document.querySelector('mark')?.textContent).toBe('<b>Acme</b>')
+    })
+
+    it('shows a plain name when the channel did not match', async () => {
+      stubFetch(() => page([hit(1)]))
+      await mount('/search?q=a')
+      expect(screen.getByText('Chan A')).toBeTruthy()
+      expect(screen.getByRole('listitem').querySelector('.muted mark')).toBeNull()
+    })
   })
 
   it('shows HTML-looking stored text literally and creates no elements', async () => {
