@@ -364,11 +364,11 @@ for (const width of [640, 768]) {
 
 // #496: a title with no spaces wraps inside its cell, so the table never widens
 // past its region. Readings are the region's own box against its content.
-const UNBROKEN_TITLE = "Abcdefghij".repeat(6);
+const UNBROKEN_TITLE = "W".repeat(90);
 
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [640, 768, 1024]) {
-    test(`Channel catalog: an unbroken 60-character title does not scroll the table (${scheme}, ${width}px)`, async ({
+    test(`Channel catalog: an unbroken 90-character title does not scroll the table (${scheme}, ${width}px)`, async ({
       page,
     }) => {
       await page.emulateMedia({ colorScheme: scheme });
@@ -383,7 +383,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expectNoSidewaysScroll(page, list);
     });
 
-    test(`Playlist import: an unbroken 60-character title does not scroll the table (${scheme}, ${width}px)`, async ({
+    test(`Playlist import: an unbroken 90-character title does not scroll the table (${scheme}, ${width}px)`, async ({
       page,
     }) => {
       await page.emulateMedia({ colorScheme: scheme });

@@ -142,7 +142,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 - **Responsive:** no CSS width media queries. Every table of the SPA has a narrow layout: Ops jobs (below 1152 px), and,
   below 640 px, Recently deleted, the Ops queue depth, Ops channels needing attention, Compare, the Library, the channel
   catalog and the playlist import (#466). Re-measured in #466 item 7: no table region scrolls sideways at 360 or 320 px,
-  or, for realistic titles, at 1024 px (Ops jobs excepted, #465; see the known limits below). Recently deleted and the Ops queue depth (#466) are lists of cards below 640 px, chosen by
+  or 1024 px (Ops jobs excepted, #465; see the known limits below). Recently deleted and the Ops queue depth (#466) are lists of cards below 640 px, chosen by
   `useMediaQuery(NARROW_LAYOUT_QUERY, true)` with `NARROW_LAYOUT_QUERY = '(min-width: 640px)'` exported
   from `lib/useMediaQuery.ts`, the one place that literal is written (a source-scan test pins it; the
   other tables of #466 import it as they get their cards; the queue depth has one card per kind, a heading and a `<dl>` pending, running, done, dead, so `dead` is on screen at 360 and 320 px; its region keeps the label "Queue depth by kind" and loses `tabIndex` because nothing scrolls). Ops jobs (#462, #465): below 1152 px it is a list of cards, chosen in JavaScript by
