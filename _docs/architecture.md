@@ -1522,17 +1522,21 @@ web/src/
   "Active filters" group with a `Remove channel filter` button; the chip name is the display name from
   `useChannels` (shared `['channels']` cache, fetched only while a filter is active), or the ID until the
   list loads or when the channel is not in it. A result's channel name is a link that replaces the filter
-  with that channel. Any filter change resets to page 1. Chip removal, submit and Next/Previous pass
-  `KEEP_SCROLL`; the channel link passes it and then calls `showListTop` on the `Results` heading (Search
-  paging and submit do not yet scroll to the list top: #477). Entry points (#478): a "Search this
-  channel" link on the Library's active-filter group ("Search these channels" for several ticked), on
-  each Channels row and in the catalog header, all built by `searchChannelHref(ids)` in `lib/search.ts`
-  (`/search?channel=...`, no `q`, no request until a query is submitted).
+  with that channel. Any filter change resets to page 1. Chip removal, submit, Next/Previous and the
+  channel link pass `KEEP_SCROLL`. Paging, a submit that changes the URL and the channel link arm one
+  after-navigation flag; an effect keyed on the location then calls `showListTop` on the `Results`
+  heading (after the chip names have loaded when a filter is active, and after the first submit from idle
+  has mounted the heading). The flag is single-use, so Back and Forward restore the earlier position. Chip
+  removal changes the filter, not the page, and does not scroll to the list top (#477). Entry points
+  (#478): a "Search this channel" link on the Library's active-filter group ("Search these channels" for
+  several ticked), on each Channels row and in the catalog header, all built by `searchChannelHref(ids)`
+  in `lib/search.ts` (`/search?channel=...`, no `q`, no request until a query is submitted).
 - **List controls keep the scroll; paging scrolls to the list top (#460).**
   A control that only changes how a list is shown passes
   `preventScrollReset` (`KEEP_SCROLL` in `lib/scroll.ts`), so `ScrollRestoration`
   in `Shell` does not jump to the page top; paging passes it too and calls
   `showListTop` on the list's first element. Back and Forward still restore.
+  Library, Recently deleted, Ops and Search follow this rule (Search: #477).
 - **Types generated from OpenAPI** at build time; a backend contract change
   fails the frontend build rather than surfacing at runtime (D12).
 - **Channel catalog (#242).** `/channels/add` registers a channel

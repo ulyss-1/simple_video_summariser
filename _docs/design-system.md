@@ -239,7 +239,7 @@ and an app footer.
 
 Library (#452): `channel` and `status` are repeated keys (`?channel=A&channel=B&status=done`); an invalid, duplicate or over-cap value drops the whole key. The Filter disclosure (7.8 pattern) opens an inline panel of checkboxes; a change rebuilds the list at once. A header press sorts by that column alone (primary key: flips direction, keeps other keys); headers show a plain arrow. The bulk-delete selection (7.12) is still dropped on any such change.
 
-Search (#467): `q`, `page` and a repeated `channel` (`?q=x&channel=A&channel=B&page=2`), parsed with the Library's channel rules (an invalid, duplicate or over-cap value drops the whole `channel` key with `replace`). Any change to `q` or `channel` resets to page 1; submitting a new query keeps the channels, and an empty box with channels leaves `?channel=...` only.
+Search (#467): `q`, `page` and a repeated `channel` (`?q=x&channel=A&channel=B&page=2`), parsed with the Library's channel rules (an invalid, duplicate or over-cap value drops the whole `channel` key with `replace`). Any change to `q` or `channel` resets to page 1; submitting a new query keeps the channels, and an empty box with channels leaves `?channel=...` only. A submit that changes the URL (including the first one from the idle page) lands on the `Results` heading at the top of the viewport (#477); an unchanged query does nothing.
 
 Channels page (#448): `q`, `followed` (`yes`/`no`), `sort` (`title`, `added`, `videos`, `decoded`) and `order` (`asc`/`desc`), each at most once, applied in the browser to the loaded list. A bad or repeated value, a blank or over-long `q`, or an `order` without `sort` drops that key (`replace`); defaults are omitted. Typing in the search box replaces the history entry; the selects push one entry per change.
 
@@ -317,7 +317,9 @@ Rules: raw server error text is never shown to the user (Ops shows
   (`formatCount`) and also shows "Page N of M" between the buttons.
 - Buttons are `disabled` at the ends and while the next page loads.
 - After a page change, focus moves to the results `<h2 tabIndex={-1}>`
-  (Search "Results", Transcript "Segments").
+  (Search "Results", Transcript "Segments"). Search follows the #460 rule like the Library:
+  Previous and Next keep the scroll reset off and then bring the `Results` heading to the top of
+  the viewport (#477); Back and Forward restore the earlier position.
 
 ### 7.7 Confirmation of costly actions (Ops retry)
 

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState, type RefObject } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router'
 import { formatTimestamp } from '../components/Timestamp'
 import { buildMomentHref } from '../lib/moment'
 import { useChannels } from '../hooks/useChannels'
@@ -42,15 +42,24 @@ export function Search() {
   const headingRef = useRef<HTMLHeadingElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // A click on a result's channel name lands the reader on the new list's top once it
+  // Paging, a submit and a click on a result's channel name land the reader on the new list's top once it
   // has navigated (the chip row appears above the heading, so measure after the commit).
   // The chip shows the channel's ID until the channel list arrives and the name is shorter,
   // so the scroll waits for that too: scrolled earlier, the heading would drift up.
   const showTopAfterNavigation = useRef(false)
   const chipsSettled = useRef(false)
   const locationKey = useLocation().key
+  const popped = useNavigationType() === 'POP'
+  // From idle the list does not exist until the first answer: the page is too short to scroll.
+  const listReady = !(q !== null && query.data === undefined && query.isFetching)
   const showTopWhenSettled = () => {
     if (!showTopAfterNavigation.current) return
+    if (popped) {
+      // Back and Forward restore the earlier position, never the list top.
+      showTopAfterNavigation.current = false
+      return
+    }
+    if (!listReady) return
     if (channels.length > 0 && !chipsSettled.current) return
     showTopAfterNavigation.current = false
     showListTop(headingRef.current)
@@ -59,13 +68,15 @@ export function Search() {
     chipsSettled.current = settled
     if (settled) showTopWhenSettled()
   }
-  useEffect(showTopWhenSettled, [locationKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(showTopWhenSettled, [locationKey, listReady]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const goToPage = (target: number) => {
     if (q === null) return
+    showTopAfterNavigation.current = true
     setParams(new URLSearchParams(searchHref(q, target, channels)), KEEP_SCROLL)
-    // The results stay mounted while the next page loads, so the heading exists.
-    headingRef.current?.focus()
+    // The results stay mounted while the next page loads, so the heading exists. The scroll to
+    // the list top is the locationKey effect's, so focusing must not scroll by itself.
+    headingRef.current?.focus({ preventScroll: true })
   }
 
   // A filter change always resets to page 1 (design-system 7.3) and keeps the scroll position.
@@ -77,7 +88,10 @@ export function Search() {
 
   const submit = (next: string) => {
     const target = searchHref(next === '' ? null : next, 1, channels)
-    if (target !== params.toString()) setParams(new URLSearchParams(target), KEEP_SCROLL)
+    if (target === params.toString()) return
+    // From idle the heading is mounted by the render this navigation causes.
+    showTopAfterNavigation.current = true
+    setParams(new URLSearchParams(target), KEEP_SCROLL)
   }
 
   const data = q === null ? undefined : query.data
