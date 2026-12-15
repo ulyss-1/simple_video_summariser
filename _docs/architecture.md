@@ -1575,10 +1575,11 @@ web/src/
   `500`. The other direction is safe: old images on a `0030` database never name the column, and the old API
   reports a handle-only hit under `analysis` with no excerpt. The column starts NULL and each followed channel gets its
   handle at its next `channel_info` turn, within about a day. Downgrade to `0029` only with the old images running.
-- **Ops jobs layout (#462).** The Ops jobs list renders one stacked card per job below 640 px and the table from
-  640 px up, chosen by a viewport hook (`useMediaQuery` in `lib/`, `window.matchMedia` through `useSyncExternalStore`;
-  no `matchMedia` means the table). Behaviour, texts and accessible names do not change, and no dependency, API or
-  schema is added.
+- **Ops jobs layout (#462).** The Ops jobs list renders one stacked card per job below 1152 px and the table from
+  1152 px up (`WIDE_QUERY` in `lib/ops.ts`; 1152 px is `--content-width`, #465), chosen by a viewport hook (`useMediaQuery` in `lib/`, `window.matchMedia` through `useSyncExternalStore`;
+  no `matchMedia` means the table). In table mode Last error is the flexible column (no intrinsic width, a floor,
+  clipped text), so Actions stays inside the region without sideways scroll at 1152 px and up with a font up to about
+  20% wider than the default; a still-wider font pushes Actions out, reachable by scrolling the region (#465). Behaviour, texts and accessible names do not change, and no dependency, API or schema is added.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

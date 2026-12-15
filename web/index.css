@@ -1005,22 +1005,105 @@ mark {
   margin: 0;
 }
 
-/* Ten columns need more room than the shared .table minimum before they scroll;
- * headers stay on one line so a narrow column never breaks "State" mid-word. */
+/* The table is used from 1152 px (72rem = --content-width, #465). It has no min-width
+ * of its own and no fixed pixel column: every column but the last shrinks to its
+ * longest unbreakable word (headers, Kind, the State badge and the error class stay
+ * on one line, so "State" never breaks mid-word), and Last error, the flexible column,
+ * gives way: it contributes no intrinsic width, keeps a floor, and clips its text.
+ * Actions sits left of it and stays inside the region with a font up to about 20% wider than the default. */
 .ops__jobs {
-  min-width: 80rem;
+  min-width: 0;
 }
 
 .ops__jobs th,
 .ops__jobs td:nth-child(3),
-.ops__jobs td:nth-child(4) {
+.ops__jobs td:nth-child(4) .badge,
+.ops__jobs td:nth-child(7) > span:first-child,
+.ops__jobs td:nth-child(8) > span {
   overflow-wrap: normal;
   white-space: nowrap;
+}
+
+/* Kind to Time never break inside a word, number, date or error class; only spaces
+ * wrap. Video is clamped to three lines (the full title is its tooltip). */
+.ops__jobs td:nth-child(n + 2):nth-child(-n + 8) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.ops__jobs td:nth-child(2) a {
+  display: -webkit-box;
+  max-width: 12rem;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.ops__jobs td:nth-child(4) small {
+  display: block;
+  max-width: 7rem;
+}
+
+/* The date never breaks at its hyphens; "finished" / "created" goes under it. */
+.ops__jobs td:nth-child(8) small {
+  display: block;
+}
+
+.ops__jobs th,
+.ops__jobs td {
+  padding-inline: 0.25rem;
+}
+
+.ops__jobs progress {
+  width: 5rem;
+}
+
+/* The error class is a label, not prose: a size down saves a column's worth of width. */
+.ops__jobs td:nth-child(7) {
+  font-size: 0.875em;
+}
+
+/* Actions: buttons and their confirmations stack in one narrow column. */
+.ops__jobs td:nth-child(9) {
+  max-width: 12rem;
+}
+
+.ops__jobs td:nth-child(9) > .btn,
+.ops__jobs td:nth-child(9) .ops__confirm .btn {
+  display: block;
+}
+
+.ops__jobs td:nth-child(9) > .btn + .btn,
+.ops__jobs td:nth-child(9) .ops__confirm .btn + .btn {
+  margin: var(--space-sm) 0 0;
+}
+
+.ops__jobs td:nth-child(9) .ops__confirm {
+  margin-bottom: var(--space-sm);
+}
+
+/* Last error absorbs what is left: a share of the width but no intrinsic size
+ * (contain: inline-size), a floor so it stays readable, the collapsed text
+ * clipped to four lines (Show full error opens all of it). */
+.ops__jobs th:nth-child(10),
+.ops__jobs td:nth-child(10) {
+  width: 25%;
+  min-width: 4.5rem;
+}
+
+.ops__jobs td:nth-child(10) > span {
+  display: -webkit-box;
+  overflow: hidden;
+  contain: inline-size;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 /* A short verb label never breaks (.btn breaks anywhere); the cell widens
  * instead. "Show full error" sits in prose, so it may still wrap between words. */
 .ops__jobs td .btn {
+  padding-inline: var(--space-sm);
   white-space: nowrap;
   overflow-wrap: normal;
   word-break: normal;
@@ -1055,7 +1138,7 @@ mark {
   margin: var(--space-sm) 0;
 }
 
-/* Jobs below 640 px (#462): one card per job instead of a ten-column table. The
+/* Jobs below 1152 px (#462, #465): one card per job instead of a ten-column table. The
  * breakpoint is the JS one (useMediaQuery in Ops.tsx); the card list is rendered
  * only then, so nothing here hides anything. Each fact is a label over its value. */
 .ops__cards {

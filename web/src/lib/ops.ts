@@ -320,6 +320,9 @@ export function cancelPath(videoId: string): string {
 /** Seconds a worker takes to learn of a cancel: the server's CANCEL_POLL_SEC default (#395). */
 export const CANCEL_WAIT_SEC = 5
 
+/** Jobs are a table from this width up and stacked cards below (#462, #465). Same value as --content-width (72rem), the width where the page column stops growing; px on purpose, it is the only literal (no CSS width media queries). */
+export const WIDE_QUERY = '(min-width: 1152px)'
+
 export const CANCEL_REQUESTED_MESSAGE = `Cancel requested: the worker is told within about ${CANCEL_WAIT_SEC} s and the job stops at its next checkpoint`
 
 function cancelJobs(body: unknown): CancelOut['jobs'] | null {
