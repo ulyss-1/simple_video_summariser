@@ -148,8 +148,11 @@ In print (`@media print`), links take the text colour and lose their underline.
   `lib/ops.ts` (`lib/useMediaQuery.ts`, `window.matchMedia` through `useSyncExternalStore`;
   without `matchMedia` it returns the table, as in jsdom). 1152 px is `--content-width`
   (72rem), the width where the page column stops growing; the query string is the single
-  literal, there is no CSS media query. Compare and the other wide tables still scroll inside
-  their region and can overflow a phone (#466, items 3 to 7 still open).
+  literal, there is no CSS media query. Compare (#466 item 3) uses the 640 px switch too: below it each table of the
+  page is a stack, per row a `<li>` headed by the time window or field name, then a `<dl>` with A's cell over B's under
+  the wide header text (`Analysis A (<label>)`, `Analysis B (<label>)`), so B and its Seek buttons are on screen; the
+  TL;DR, Speakers and Topics tables become one such `<dl>`; the regions keep their labels and lose `tabIndex`. The other
+  wide tables still scroll inside their region and can overflow a phone (#466, items 4 to 7 still open).
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
 
@@ -176,7 +179,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `Section` | `AnalysisView.tsx` **and** `Compare.tsx` | Two copies: `<section aria-labelledby><h2 id>`. AnalysisView derives the id from the title; Compare uses `useId()` |
 | `NotFound` / `VideoNotFound` | `NotFound.tsx`, `VideoDetail.tsx`, `Compare.tsx`, `Transcript.tsx` | Four variants (§10) |
 | `SearchForm`, `ResultItem`, `TimestampLink` | `Search.tsx` | `TimestampLink` is a `<Link aria-label="Open at M:SS"><time>`, the link form of a timestamp for pages with no player (#129 will take it over) |
-| `Picker`, `Notices`, `SideBySide`, `Aligned`, `Details` | `Compare.tsx` | Two-column comparison tables |
+| `Picker`, `Notices`, `SideBySide`, `Aligned`, `Details` | `Compare.tsx` | Two-column comparison tables from 640 px up; below it (`NARROW_LAYOUT_QUERY`, #466) the same regions hold stacked blocks: `Aligned` and `Details` one `<li class="compare__card">` per row (heading line, then `Stack`, a `<dl>` of A over B, each `<dt>` the table's header text), `SideBySide` the `Stack` alone. `Picker`, `Notices` and the one-run fallback do not change. The seek buttons keep their 44 px hit area |
 | `Filters`, `JobsList`, `JobItem` | `Ops.tsx` | Filter selects; the jobs region. `JobsList` holds per-job state (confirmations, expanded error, request in flight) and picks the layout; `JobItem` is a `<tr>` (1152 px and up) or an `<li>` card (below), with the inline retry / cancel confirmations and the error disclosure in the same place in both (#462) |
 | `DepthList` | `Ops.tsx` | The queue-depth region: a table from 640 px up (`NARROW_LAYOUT_QUERY`), one `<li>` card per kind below it (kind as heading, a `<dl>` with every state, `dead` last), reusing the `.ops__job` / `.ops__facts` rules; the Ops jobs list keeps its own 1152 px switch (#466) |
 | `DeletedList`, `DeletedItem` | `RecentlyDeleted.tsx` | The deleted-videos region. `DeletedList` holds per-row state (confirming, done, conflict, busy, error) and picks the layout with `NARROW_LAYOUT_QUERY`; `DeletedItem` is a `<tr>` (640 px and up) or an `<li>` card (below), the restore confirmation in the same place in both (#466) |
