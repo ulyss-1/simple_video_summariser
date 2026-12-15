@@ -171,9 +171,8 @@ In print (`@media print`), links take the text colour and lose their underline.
   its region by 29 to 35 px at exactly 640 px when a row has a failed status with the longest `error_class`
   (`LLM_INVALID_OUTPUT`), because its Channel and Status columns break between words only; the scroll is gone from about 700 px.
   Neither is a phone width, and the region is labelled and has `tabIndex={0}`, so a keyboard can scroll it.
-  An unbroken very long title (60 characters with no spaces) still makes the wide catalog and playlist tables scroll
-  their region: catalog 402 px at 640, 274 at 768, 18 at 1024, 0 at 1280; playlist import 190 / 62 / 0 / 0 at 640 / 768 / 1024 / 1280.
-  The cards below 640 px wrap it, and realistic titles never scroll those tables from 768 px up (follow-up of #466).
+  The Title cell of the catalog and playlist tables breaks anywhere (`overflow-wrap: anywhere`, as the cards do), so an unbroken
+  60-character title wraps and does not scroll those tables at 640, 768 or 1024 px (#496); Published, Status and Description keep their rules.
   The scrolling option lists of the filter panels (`ChannelCheckboxes`) are lists, not tables, and scroll vertically only.
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.

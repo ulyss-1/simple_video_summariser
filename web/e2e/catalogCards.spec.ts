@@ -39,14 +39,14 @@ const UPLOADS = [
   }),
 ];
 
-async function stubCatalog(page: Page) {
+async function stubCatalog(page: Page, uploads = UPLOADS) {
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     const catalog = {
       channel_id: UC,
       limit: 50,
-      total_count: UPLOADS.length,
-      items: UPLOADS,
+      total_count: uploads.length,
+      items: uploads,
     };
     const body = path.endsWith("/catalog")
       ? catalog
@@ -77,7 +77,7 @@ const ENTRIES = [
   { video_id: "dQw4w9WgXcQ", title: "Two", known: true, status: "done" },
 ];
 
-async function stubPlaylist(page: Page) {
+async function stubPlaylist(page: Page, entries = ENTRIES) {
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     const body =
@@ -85,9 +85,9 @@ async function stubPlaylist(page: Page) {
         ? {
             playlist_id: "PLabcdefghijkl",
             title: "My list",
-            total_count: ENTRIES.length,
+            total_count: entries.length,
             truncated: false,
-            entries: ENTRIES.map((e, i) => ({
+            entries: entries.map((e, i) => ({
               position: i + 1,
               video_id: e.video_id,
               title: e.title,
@@ -338,7 +338,10 @@ for (const width of [640, 768]) {
           );
           const split: string[] = [];
           for (const cell of cells) {
-            const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+            const walker = document.createTreeWalker(
+              cell,
+              NodeFilter.SHOW_TEXT,
+            );
             for (let n = walker.nextNode(); n; n = walker.nextNode()) {
               const text = n.textContent ?? "";
               for (const m of text.matchAll(/\S+/g)) {
@@ -357,4 +360,49 @@ for (const width of [640, 768]) {
       )
       .toEqual([]);
   });
+}
+
+// #496: a title with no spaces wraps inside its cell, so the table never widens
+// past its region. Readings are the region's own box against its content.
+const UNBROKEN_TITLE = "Abcdefghij".repeat(6);
+
+for (const scheme of ["light", "dark"] as const) {
+  for (const width of [640, 768, 1024]) {
+    test(`Channel catalog: an unbroken 60-character title does not scroll the table (${scheme}, ${width}px)`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: 900 });
+      await stubCatalog(page, [upload(1, { title: UNBROKEN_TITLE })]);
+      await page.goto(`/channels/${UC}/catalog`);
+      const list = page.getByRole("region", { name: "Channel uploads" });
+      await expect(list.getByRole("table")).toHaveCount(1);
+      await expect(
+        list.getByRole("link", { name: UNBROKEN_TITLE }),
+      ).toBeVisible();
+      await expectNoSidewaysScroll(page, list);
+    });
+
+    test(`Playlist import: an unbroken 60-character title does not scroll the table (${scheme}, ${width}px)`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: 900 });
+      await stubPlaylist(page, [
+        {
+          video_id: "Ab_-123xyZ0",
+          title: UNBROKEN_TITLE,
+          known: false,
+          status: null,
+        },
+      ]);
+      await openPlaylist(page);
+      const list = page.getByRole("region", { name: "Playlist videos" });
+      await expect(list.getByRole("table")).toHaveCount(1);
+      await expect(
+        list.getByRole("link", { name: UNBROKEN_TITLE }),
+      ).toBeVisible();
+      await expectNoSidewaysScroll(page, list);
+    });
+  }
 }
