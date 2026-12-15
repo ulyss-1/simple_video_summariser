@@ -70,7 +70,7 @@ if args[:1] == ["compose"]:
     if sub == "build":
         # What the state file said while the attempt was running.
         (d / "state_at_build.json").write_text(
-            (Path(os.environ["YTDIGEST_DEPLOY_STATE_DIR"]) / "state.json").read_text())
+            (Path(os.getenv("YTDIGEST_DEPLOY_STATE_DIR", "")) / "state.json").read_text())
     if sub == "ps":
         if sc.get("db_running", True) and after.get("db_running", True):
             print("dbcontainerid")
@@ -92,7 +92,7 @@ if args[:1] == ["compose"]:
         mark.write_text("upped")
         if os.getenv("IMAGE_TAG") == sc.get("probe_lock_tag"):
             import fcntl
-            with open(Path(os.environ["YTDIGEST_DEPLOY_STATE_DIR"]) / "deploy.lock", "a") as lk:
+            with open(Path(os.getenv("YTDIGEST_DEPLOY_STATE_DIR", "")) / "deploy.lock", "a") as lk:
                 try:
                     fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     (d / "lock_probe").write_text("free")
