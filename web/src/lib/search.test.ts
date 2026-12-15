@@ -8,6 +8,7 @@ import {
   nextEnabled,
   offsetForPage,
   parseSearchParams,
+  searchChannelHref,
   searchHref,
   searchQuery,
   validateQuery,
@@ -180,6 +181,12 @@ describe('parseSearchParams channels (#467)', () => {
     expect(searchHref('x', 3, [A])).toBe(`q=x&channel=${A}&page=3`)
     expect(searchHref(null, 3, [A])).toBe(`channel=${A}`)
     expect(searchHref(null, 1)).toBe('')
+  })
+
+  it('builds the query-less Search URL for a channel set (#478)', () => {
+    expect(searchChannelHref([A])).toBe(`/search?channel=${A}`)
+    expect(searchChannelHref([B, A])).toBe(`/search?channel=${B}&channel=${A}`)
+    expect(searchChannelHref([])).toBe('/search')
   })
 
   it('sends channel as repeated keys, not brackets or commas', () => {

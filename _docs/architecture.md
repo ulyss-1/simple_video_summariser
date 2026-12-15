@@ -1483,7 +1483,10 @@ web/src/
   list loads or when the channel is not in it. A result's channel name is a link that replaces the filter
   with that channel. Any filter change resets to page 1. Chip removal, submit and Next/Previous pass
   `KEEP_SCROLL`; the channel link passes it and then calls `showListTop` on the `Results` heading (Search
-  paging and submit do not yet scroll to the list top: #477).
+  paging and submit do not yet scroll to the list top: #477). Entry points (#478): a "Search this
+  channel" link on the Library's active-filter group ("Search these channels" for several ticked), on
+  each Channels row and in the catalog header, all built by `searchChannelHref(ids)` in `lib/search.ts`
+  (`/search?channel=...`, no `q`, no request until a query is submitted).
 - **List controls keep the scroll; paging scrolls to the list top (#460).**
   A control that only changes how a list is shown passes
   `preventScrollReset` (`KEEP_SCROLL` in `lib/scroll.ts`), so `ScrollRestoration`

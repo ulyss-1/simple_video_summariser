@@ -960,6 +960,13 @@ form:not(.filters) > .input + .btn {
   min-height: var(--touch-target);
 }
 
+/* A text link that is a 44px target: Search / Manage / Videos links of a channel (#478). */
+.link-target {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+}
+
 .search__matched {
   margin: var(--space-xs) 0 0;
 }
