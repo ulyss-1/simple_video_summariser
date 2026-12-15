@@ -956,6 +956,7 @@ form:not(.filters) > .input + .btn {
 .search__channel {
   display: inline-flex;
   align-items: center;
+  min-width: var(--touch-target);
   min-height: var(--touch-target);
 }
 

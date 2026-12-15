@@ -155,8 +155,10 @@ for (const viewport of [
 
         // Deep in the list: the fifth Acme Labs result.
         const link = page
-          .getByRole("link", { name: "Acme Labs, search only in this channel" })
-          .nth(4);
+          .getByRole("listitem")
+          .filter({ hasText: "Result 9 of Acme Lab" })
+          .getByRole("link", { name: "Acme Labs, search only in this channel" });
+        await expect(link).toBeVisible();
         await link.evaluate((el) => {
           window.scrollTo(
             0,
@@ -196,8 +198,12 @@ for (const viewport of [
           .getByRole("link", { name: "Acme Labs, search only in this channel" })
           .first();
         await expect(firstLink).toBeVisible();
-        const box = await firstLink.boundingBox();
-        expect(box && box.width > 0 && box.height >= 44).toBe(true);
+        await expect
+          .poll(async () => {
+            const box = await firstLink.boundingBox();
+            return box !== null && box.width >= 44 && box.height >= 44;
+          })
+          .toBe(true);
         const linkText = await firstLink.evaluate(
           (el) => getComputedStyle(el).color,
         );
@@ -240,7 +246,7 @@ for (const viewport of [
       test("a long channel name and three chips never scroll the page sideways", async ({
         page,
       }) => {
-        await stubApi(page, { a: "Acme Labs", b: LONG_NAME });
+        await stubApi(page, { a: "TED", b: LONG_NAME });
         await page.goto(
           `/search?q=x&channel=${B}&channel=${A}&channel=${UNKNOWN}`,
         );
@@ -248,6 +254,16 @@ for (const viewport of [
         await expect(chip(page)).toContainText(`Channel: ${LONG_NAME}`);
         await expect(rowTitles(page).first()).toBeVisible();
         await noHorizontalOverflow(page);
+        // A short name ("TED") is still a 44x44 target.
+        const short = page
+          .getByRole("link", { name: "TED, search only in this channel" })
+          .first();
+        await expect
+          .poll(async () => {
+            const box = await short.boundingBox();
+            return box !== null && box.width >= 44 && box.height >= 44;
+          })
+          .toBe(true);
         for (const button of await chip(page).getByRole("button").all()) {
           const box = await button.boundingBox();
           expect(box && box.width >= 44 && box.height >= 44).toBe(true);
