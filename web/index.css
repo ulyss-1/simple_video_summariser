@@ -952,6 +952,14 @@ form:not(.filters) > .input + .btn {
   min-height: var(--touch-target);
 }
 
+/* The channel name of a result: a 44px target, wrapping inside the card (#467). */
+.search__channel {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+}
+
 .search__matched {
   margin: var(--space-xs) 0 0;
 }

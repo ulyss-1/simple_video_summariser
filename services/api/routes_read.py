@@ -214,13 +214,25 @@ VideoSort = Literal["title", "published", "status", "channel"]
 SortOrder = Literal["asc", "desc"]
 
 
+CHANNEL_FILTER_DESCRIPTION = (
+    "Repeated; OR-ed. Unique canonical channel IDs, at most MAX_CHANNEL_FILTER."
+)
+
+
+def _check_channels(channels: list[str] | None) -> None:
+    """The ``channel`` rules shared by GET /videos and GET /search (#467)."""
+    if channels is None:
+        return
+    if len(set(channels)) != len(channels):
+        raise ValueError("filter values must be unique")
+    if len(channels) > MAX_CHANNEL_FILTER:
+        raise ValueError(f"at most {MAX_CHANNEL_FILTER} channel values")
+
+
 class VideoListQuery(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    channel: list[ChannelId] | None = Field(
-        None,
-        description="Repeated; OR-ed. Unique canonical channel IDs, at most MAX_CHANNEL_FILTER.",
-    )
+    channel: list[ChannelId] | None = Field(None, description=CHANNEL_FILTER_DESCRIPTION)
     status: list[VideoStatus] | None = Field(
         None, description="Repeated; OR-ed. Unique values."
     )
@@ -256,11 +268,9 @@ class VideoListQuery(BaseModel):
         after, before = self.published_after, self.published_before
         if after is not None and before is not None and after > before:
             raise ValueError("published_after must not be later than published_before")
-        for values in (self.channel, self.status):
-            if values is not None and len(set(values)) != len(values):
-                raise ValueError("filter values must be unique")
-        if self.channel is not None and len(self.channel) > MAX_CHANNEL_FILTER:
-            raise ValueError(f"at most {MAX_CHANNEL_FILTER} channel values")
+        _check_channels(self.channel)
+        if self.status is not None and len(set(self.status)) != len(self.status):
+            raise ValueError("filter values must be unique")
         sorts = self.sort or []
         orders = self.order or []
         if (len(sorts) > 1 or len(orders) > 1) and len(sorts) != len(orders):
@@ -302,6 +312,23 @@ class SearchQuery(BaseModel):
     )
     offset: QueryInt = Field(0, ge=0, le=MAX_SEARCH_OFFSET)
     limit: QueryInt = Field(20, ge=1, le=50)
+    channel: list[ChannelId] | None = Field(None, description=CHANNEL_FILTER_DESCRIPTION)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _lists(cls, value: Any) -> Any:
+        if (
+            isinstance(value, dict)
+            and value.get("channel") is not None
+            and not isinstance(value["channel"], list)
+        ):
+            return {**value, "channel": [value["channel"]]}
+        return value
+
+    @model_validator(mode="after")
+    def _validate_channels(self) -> SearchQuery:
+        _check_channels(self.channel)
+        return self
 
 
 class CatalogQuery(BaseModel):
@@ -342,8 +369,12 @@ def _gate(model: type[BaseModel]) -> Callable[[Request], None]:
     def gate(request: Request) -> None:
         try:
             raw: dict[str, Any] = dict(request.query_params)
-            if model is VideoListQuery:
-                for key in ("sort", "order", "channel", "status"):
+            if model in (VideoListQuery, SearchQuery):
+                for key in (
+                    ("sort", "order", "channel", "status")
+                    if model is VideoListQuery
+                    else ("channel",)
+                ):
                     values = request.query_params.getlist(key)
                     if values:
                         raw[key] = values
@@ -705,12 +736,15 @@ def get_search(
     """
     started = time.perf_counter()
     try:
-        page = search_transcripts(conn, params.q, params.limit, params.offset)
+        page = search_transcripts(
+            conn, params.q, params.limit, params.offset, channel_ids=params.channel
+        )
     except psycopg.Error as exc:
         raise ReadDatabaseUnavailable from exc
     _log.info(
         "search",
         q_len=len(params.q),
+        channels=len(params.channel or ()),
         results=len(page.results),
         offset=params.offset,
         limit=params.limit,

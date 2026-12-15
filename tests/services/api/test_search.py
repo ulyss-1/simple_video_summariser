@@ -39,11 +39,15 @@ class _Conn:
 class Recorder:
     def __init__(self) -> None:
         self.calls: list[tuple[str, int, int]] = []
+        self.channels: list[Any] = []
         self.page = SearchPage((), False)
         self.error: Exception | None = None
 
-    def __call__(self, conn: Any, query: str, limit: int, offset: int) -> SearchPage:
+    def __call__(
+        self, conn: Any, query: str, limit: int, offset: int, *, channel_ids: Any = None
+    ) -> SearchPage:
         self.calls.append((query, limit, offset))
+        self.channels.append(channel_ids)
         if self.error is not None:
             raise self.error
         return self.page
@@ -130,6 +134,75 @@ def test_bad_parameters_are_422_without_echo_and_never_search(
 ) -> None:
     _assert_422_without_echo(api.get("/search", params=params))
     assert recorder.calls == []
+
+
+A, B, C = ("UC" + c * 22 for c in "abc")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        f"channel={A}&channel={A}",
+        f"channel={A}&channel={A}&channel=UC{MARKER}",
+        "channel=",
+        f"channel={A}&channel=",
+        "channel=nope",
+        f"channel={MARKER}",
+        "channel=uc" + "a" * 22,
+        "channel=UC" + "a" * 23,
+        "channel=UC" + "a" * 21,
+        "channel=UC" + "a" * 21 + "%0A",
+        "channel=UC" + "a" * 20 + "%C3%A9",
+        f"channel={A}&channel=UC" + "a" * 22 + MARKER,
+    ],
+)
+def test_bad_channel_values_are_422_without_echo_and_never_search(
+    api: TestClient, recorder: Recorder, query: str
+) -> None:
+    _assert_422_without_echo(api.get(f"/search?q=zebra&{query}"))
+    assert recorder.calls == []
+
+
+def test_the_channel_cap_is_read_at_request_time(
+    api: TestClient, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes_read, "MAX_CHANNEL_FILTER", 2)
+
+    _assert_422_without_echo(
+        api.get(f"/search?q=zebra&channel={A}&channel={B}&channel={C}")
+    )
+    assert recorder.calls == []
+    assert api.get(f"/search?q=zebra&channel={A}&channel={B}").status_code == 200
+
+
+def test_channels_reach_the_repo_in_request_order_and_a_scalar_is_accepted(
+    api: TestClient, recorder: Recorder
+) -> None:
+    assert api.get("/search", params={"q": "zebra"}).status_code == 200
+    assert api.get("/search", params={"q": "zebra", "channel": A}).status_code == 200
+    assert api.get(f"/search?q=zebra&channel={B}&channel={A}").status_code == 200
+
+    assert recorder.channels == [None, [A], [B, A]]
+
+
+def test_search_and_videos_share_the_channel_rules() -> None:
+    for model in (routes_read.VideoListQuery, routes_read.SearchQuery):
+        assert model.model_fields["channel"].description == routes_read.CHANNEL_FILTER_DESCRIPTION
+        raw: dict[str, Any] = {"q": "x", "channel": [A, A]}
+        with pytest.raises(ValueError, match="unique"):
+            model.model_validate(raw)
+        assert model.model_validate({"q": "x", "channel": A}).channel == [A]
+
+
+def test_the_openapi_channel_parameter_is_the_same_on_search_and_videos(app: FastAPI) -> None:
+    paths = app.openapi()["paths"]
+
+    def channel(path: str) -> Any:
+        [p] = [p for p in paths[path]["get"]["parameters"] if p["name"] == "channel"]
+        return p["schema"], p["description"]
+
+    assert channel("/search") == channel("/videos")
+    assert "array" in str(channel("/search")[0])
 
 
 def test_a_201_character_q_with_a_marker_is_not_echoed(api: TestClient) -> None:
@@ -313,8 +386,20 @@ def test_one_log_line_per_search_without_the_query(
     assert (line["q_len"], line["results"], line["offset"], line["limit"]) == (
         len("zebra " + MARKER), 2, 3, 5,
     )
+    assert line["channels"] == 0
     assert isinstance(line["duration_ms"], int | float)
     assert MARKER not in _server_log(logs)
+
+
+def test_the_search_log_line_counts_channels_without_their_ids(
+    api: TestClient, logs: LogSink
+) -> None:
+    api.get(f"/search?q=zebra&channel={A}&channel={B}")
+
+    [line] = [r for r in logs.records() if r.get("event") == "search"]
+    assert line["channels"] == 2
+    assert A not in _server_log(logs)
+    assert B not in _server_log(logs)
 
 
 # --- failures -----------------------------------------------------------------

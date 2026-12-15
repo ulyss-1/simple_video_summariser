@@ -64,6 +64,7 @@ drop anything that looks like an HTML tag) and swapped back afterwards.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -198,7 +199,8 @@ page AS (
     ) bt ON true
     CROSS JOIN LATERAL (SELECT transcript_ts_config(bt.language) AS cfg) k
     CROSS JOIN LATERAL ({ROW_QUERY_SQL}) r
-    WHERE CASE WHEN k.cfg = 'pg_catalog.english'::regconfig THEN sd.fts @@ r.en
+    WHERE (%(channels)s::text[] IS NULL OR v.channel_id = ANY(%(channels)s))
+      AND CASE WHEN k.cfg = 'pg_catalog.english'::regconfig THEN sd.fts @@ r.en
                ELSE (sd.fts @@ r.own AND ts_filter(sd.fts, '{{d}}') @@ r.own)
                     OR (sd.fts @@ r.en AND ts_filter(sd.fts, '{{a,b,c}}') @@ r.en) END
     ORDER BY rank DESC, v.published_at DESC NULLS LAST, v.video_id ASC
@@ -297,9 +299,18 @@ class SearchPage:
 
 
 def search_transcripts(
-    conn: psycopg.Connection[Any], query: str, limit: int, offset: int
+    conn: psycopg.Connection[Any],
+    query: str,
+    limit: int,
+    offset: int,
+    *,
+    channel_ids: Sequence[str] | None = None,
 ) -> SearchPage:
     """One page of videos whose preferred transcript matches ``query``.
+
+    ``channel_ids`` (#467) restricts the candidates to those channels (OR-ed)
+    before ``OFFSET``/``LIMIT``; ``None`` or an empty sequence means no filter.
+    The IDs are bound parameters; videos with a NULL channel never match.
 
     Fetches ``limit + 1`` rows to compute ``has_more``; never counts every
     match. ``query`` must not contain NUL (``ValueError``).
@@ -309,7 +320,13 @@ def search_transcripts(
     if not _has_positive_term(conn, query):
         return SearchPage((), False)
     rows = conn.execute(
-        SEARCH_SQL, {"q": query, "offset": offset, "limit": limit + 1}
+        SEARCH_SQL,
+        {
+            "q": query,
+            "offset": offset,
+            "limit": limit + 1,
+            "channels": list(channel_ids) if channel_ids else None,
+        },
     ).fetchall()
     hits = tuple(_hit(row) for row in rows[:limit])
     return SearchPage(hits, has_more=len(rows) > limit)
