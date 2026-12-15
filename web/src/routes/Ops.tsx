@@ -36,6 +36,7 @@ import {
   stateLabel,
   type OpsFilters,
   CANCEL_WAIT_SEC,
+  WIDE_QUERY,
 } from '../lib/ops'
 
 // Plain semantic HTML on purpose: styling is #132. Filters and the cursor live
@@ -424,9 +425,6 @@ function BulkRetry({ filters, onAction }: { filters: OpsFilters; onAction: () =>
   )
 }
 
-/** Below this width a job is a stacked card, from it up a table row (#462; the design-system line, in px on purpose). */
-const WIDE_QUERY = '(min-width: 640px)'
-
 /** What the owner has open on one job; kept above the layout so a table <-> cards switch loses nothing. */
 interface JobUi {
   confirming: boolean
@@ -443,7 +441,7 @@ const IDLE: JobUi = {
   cancelBusy: false,
 }
 
-/** The jobs region: a table from 640 px up, a list of cards below (or when matchMedia is missing: the table). */
+/** The jobs region: a table from 1152 px up (WIDE_QUERY, #465), a list of cards below (or when matchMedia is missing: the table). */
 function JobsList({
   items,
   result,
@@ -597,7 +595,7 @@ function JobItem({
   const busy = ui.retrying
   const cancelBusy = ui.cancelBusy
 
-  const videoLink = <Link to={`/videos/${encodeURIComponent(j.video_id)}`}>{videoName}</Link>
+  const videoLink = <Link to={`/videos/${encodeURIComponent(j.video_id)}`} title={videoName}>{videoName}</Link>
   const state = (
     <>
       <span className={stateBadgeClass(j)}>{stateLabel(j)}</span>

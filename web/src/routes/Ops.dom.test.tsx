@@ -4,6 +4,7 @@ import { setupUser } from '../test/user'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api'
+import { WIDE_QUERY } from '../lib/ops'
 import { PROGRESS_POLL_MS } from '../lib/progress'
 import { Ops } from './Ops'
 
@@ -2003,10 +2004,12 @@ describe('cancel and CANCELLED jobs (#301)', () => {
   })
 })
 
-describe('narrow job cards and the wide table (#462)', () => {
-  const WIDE = '(min-width: 640px)'
+describe('narrow job cards and the wide table (#462, #465)', () => {
+  it('the breakpoint is 1152 px, the page column width', () => {
+    expect(WIDE_QUERY).toBe('(min-width: 1152px)')
+  })
 
-  /** Stubs matchMedia for the 640 px query; the returned function flips it and fires the change event. */
+  /** Stubs matchMedia for the 1152 px query; the returned function flips it and fires the change event. */
   function stubWidth(wide: boolean) {
     const listeners = new Set<() => void>()
     const mq = {
@@ -2015,7 +2018,7 @@ describe('narrow job cards and the wide table (#462)', () => {
       removeEventListener: (_: string, l: () => void) => listeners.delete(l),
     }
     vi.stubGlobal('matchMedia', (q: string) => {
-      if (q !== WIDE) throw new Error(`unexpected media query ${q}`)
+      if (q !== WIDE_QUERY) throw new Error(`unexpected media query ${q}`)
       return mq
     })
     return (next: boolean) => {
@@ -2231,7 +2234,7 @@ describe('narrow job cards and the wide table (#462)', () => {
     })
   })
 
-  it('crossing 640 px keeps an open Retry confirmation and its focus, both ways', async () => {
+  it('crossing 1152 px keeps an open Retry confirmation and its focus, both ways', async () => {
     const setWide = stubWidth(true)
     stubFetch(api({ jobs: () => list([job(12)]) }))
     await mount()
@@ -2246,7 +2249,7 @@ describe('narrow job cards and the wide table (#462)', () => {
     expect(document.activeElement).toBe(within(rowFor(12)).getByRole('button', { name: 'Confirm retry' }))
   })
 
-  it('crossing 640 px keeps an expanded error and a pending request', async () => {
+  it('crossing 1152 px keeps an expanded error and a pending request', async () => {
     const setWide = stubWidth(false)
     const d = deferred()
     stubFetch(
