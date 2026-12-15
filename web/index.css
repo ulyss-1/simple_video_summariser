@@ -1148,29 +1148,33 @@ mark {
 /* Cards instead of tables. Jobs below 1152 px (#462, #465): one card per job instead
  * of a ten-column table. The queue depth below 640 px (#466) reuses them as they are
  * (its one extra, .ops__depth-kind, is at the end of the file); Recently deleted
- * shares them under its own .deleted__* names. The
+ * shares them under its own .deleted__* names, Compare (#466 item 3) under .compare__*. The
  * breakpoint is the JS one (useMediaQuery); the card list is rendered
  * only then, so nothing here hides anything. Each fact is a label over its value. */
 .ops__cards,
-.deleted__cards {
+.deleted__cards,
+.compare__cards {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
 .ops__job,
-.deleted__card {
+.deleted__card,
+.compare__card {
   padding: var(--space-md);
   border-bottom: 1px solid var(--color-border);
 }
 
 .ops__job:last-child,
-.deleted__card:last-child {
+.deleted__card:last-child,
+.compare__card:last-child {
   border-bottom: 0;
 }
 
 .ops__job-head,
-.deleted__head {
+.deleted__head,
+.compare__head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1187,24 +1191,28 @@ mark {
 }
 
 .ops__facts,
-.deleted__facts {
+.deleted__facts,
+.compare__facts {
   margin: 0;
 }
 
 .ops__fact + .ops__fact,
-.deleted__fact + .deleted__fact {
+.deleted__fact + .deleted__fact,
+.compare__fact + .compare__fact {
   margin-top: var(--space-sm);
 }
 
 .ops__fact dt,
-.deleted__fact dt {
+.deleted__fact dt,
+.compare__fact dt {
   color: var(--color-muted);
   font-size: 14px;
   font-weight: 600;
 }
 
 .ops__fact dd,
-.deleted__fact dd {
+.deleted__fact dd,
+.compare__fact dd {
   margin: 0;
 }
 
@@ -1240,6 +1248,21 @@ mark {
 
 .ops__job pre {
   margin: var(--space-sm) 0;
+}
+
+/* Compare cards (#466): a row is a card, A's cell over B's under their run labels.
+ * `.compare > section ul` would indent the list and space its items, so undo that. */
+.compare > section .compare__cards {
+  padding-left: 0;
+}
+
+.compare > section .compare__card + .compare__card {
+  margin-top: 0;
+}
+
+.compare__head {
+  display: block;
+  font-weight: 600;
 }
 
 /* Queue depth cards (#466): the kind is the heading line. */

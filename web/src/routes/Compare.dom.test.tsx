@@ -9,6 +9,7 @@ import { Compare } from './Compare'
 
 const user = setupUser
 import { routes } from './index'
+import { NARROW_LAYOUT_QUERY } from '../lib/useMediaQuery'
 
 type AnalysisOut = components['schemas']['AnalysisOut']
 type VideoDetailOut = components['schemas']['VideoDetail']
@@ -1228,3 +1229,165 @@ describe('real route table', () => {
     expect(screen.getByRole('button', { name: 'Seek to 1:15' })).toBeTruthy()
   })
 })
+describe("stacked blocks below 640 px and the tables from there up (#466)", () => {
+  function stubWidth(wide: boolean) {
+    const listeners = new Set<() => void>();
+    const mq = {
+      matches: wide,
+      addEventListener: (_: string, l: () => void) => listeners.add(l),
+      removeEventListener: (_: string, l: () => void) => listeners.delete(l),
+    };
+    vi.stubGlobal("matchMedia", (q: string) => {
+      if (q !== NARROW_LAYOUT_QUERY)
+        throw new Error(`unexpected media query ${q}`);
+      return mq;
+    });
+    return (next: boolean) => {
+      mq.matches = next;
+      act(() => listeners.forEach((l) => l()));
+    };
+  }
+
+  const A = "Analysis A (gpt · v1)";
+  const B = "Analysis B (local · v2)";
+  const REGIONS = [
+    "Run details table",
+    "TL;DR comparison",
+    "Speakers comparison",
+    "Topics comparison",
+    "Claims comparison",
+    "Quotes comparison",
+  ];
+  const runs = () => [
+    run({
+      id: 2,
+      model: "local",
+      prompt_version: "v2",
+      claims: [claim({ text: "BBB claim", start_sec: 75 })],
+      quotes: [quote({ text: "Only A quote", start_sec: 400 })],
+    }),
+    run({
+      id: 1,
+      claims: [
+        claim({ text: "AAA claim", start_sec: 75 }),
+        claim({ text: "Later A", start_sec: 400 }),
+      ],
+    }),
+  ];
+  const url = `/videos/${ID}/compare?a=1&b=2`;
+  const cardsOf = (name: string) =>
+    within(region(name))
+      .getAllByRole("listitem")
+      .filter((li) => li.className === "compare__card");
+
+  it("wide: the tables with their column headers", async () => {
+    stubWidth(true);
+    stubApi({ runs: runs() });
+    await mount(url);
+    expect(screen.getAllByRole("table")).toHaveLength(REGIONS.length);
+    expect(
+      within(region("Claims comparison"))
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Time window", A, B]);
+    expect(region("Claims comparison").getAttribute("tabindex")).toBe("0");
+  });
+
+  it("narrow: no table, header or row; one list item per row, A and B each under their header", async () => {
+    stubWidth(false);
+    stubApi({ runs: runs() });
+    await mount(url);
+    expect(screen.queryAllByRole("table")).toHaveLength(0);
+    expect(screen.queryAllByRole("columnheader")).toHaveLength(0);
+    expect(screen.queryAllByRole("row")).toHaveLength(0);
+    for (const name of REGIONS) {
+      expect(region(name).hasAttribute("tabindex")).toBe(false);
+    }
+
+    // Claims: two windows, one card each.
+    const claims = cardsOf("Claims comparison");
+    expect(
+      claims.map((li) => li.querySelector(".compare__head")?.textContent),
+    ).toEqual(["0:00–5:00", "5:00–10:00"]);
+    const [first, second] = claims as [HTMLElement, HTMLElement];
+    expect(
+      [...first.querySelectorAll(":scope > dl dt")].map((d) => d.textContent),
+    ).toEqual([A, B]);
+    const [a1, b1] = [...first.querySelectorAll(":scope > dl > div > dd")];
+    expect(a1?.textContent).toContain("AAA claim");
+    expect(b1?.textContent).toContain("BBB claim");
+    const secondCells = [
+      ...second.querySelectorAll(":scope > dl > div > dd"),
+    ].map((d) => d.textContent ?? "");
+    expect(secondCells[0]).toContain("Later A");
+    expect(secondCells[1]).toBe("No claims in this window");
+
+    // The seek buttons of both runs are there.
+    expect(
+      within(region("Claims comparison")).getAllByRole("button", {
+        name: "Seek to 1:15",
+      }),
+    ).toHaveLength(2);
+    expect(
+      within(region("Quotes comparison")).getAllByRole("button", {
+        name: "Seek to 6:40",
+      }),
+    ).toHaveLength(1);
+
+    // Run details: a card per field, "(differs)" kept.
+    const details = cardsOf("Run details table");
+    expect(details).toHaveLength(20);
+    const heads = details.map(
+      (li) => li.querySelector(".compare__head")?.textContent,
+    );
+    expect(heads[0]).toBe("model (differs)");
+    expect(heads[2]).toBe("chunk_strategy");
+
+    // TL;DR: two stacked blocks under the same headers.
+    const tldr = region("TL;DR comparison");
+    expect([...tldr.querySelectorAll("dt")].map((d) => d.textContent)).toEqual([
+      A,
+      B,
+    ]);
+    expect([...tldr.querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
+      "TLDR of 1",
+      "TLDR of 2",
+    ]);
+  });
+
+  it("narrow: a section with no items on either side reads as before", async () => {
+    stubWidth(false);
+    stubApi({ runs: [run({ id: 2 }), run({ id: 1, model: "x" })] });
+    await mount(`/videos/${ID}/compare?a=2&b=1`);
+    expect(body()).toContain("No claims extracted in either analysis.");
+    expect(
+      screen.queryByRole("region", { name: "Claims comparison" }),
+    ).toBeNull();
+  });
+
+  it("crossing 640 px flips the layout without a reload and keeps the selection", async () => {
+    const set = stubWidth(false);
+    stubApi({ runs: runs() });
+    const router = await mount(url);
+    expect(screen.queryAllByRole("table")).toHaveLength(0);
+    set(true);
+    expect(screen.getAllByRole("table").length).toBeGreaterThan(0);
+    expect(selected(selA())).toBe(1);
+    expect(router.state.location.search).toBe("?a=1&b=2");
+    set(false);
+    expect(screen.queryAllByRole("table")).toHaveLength(0);
+    expect(region("Claims comparison")).toBeTruthy();
+  });
+
+  it("narrow: seeking from either run reaches the player", async () => {
+    stubWidth(false);
+    stubApi({ runs: runs() });
+    await mount(url);
+    const buttons = within(region("Claims comparison")).getAllByRole("button", {
+      name: "Seek to 1:15",
+    });
+    fireEvent.click(buttons[0] as HTMLElement);
+    fireEvent.click(buttons[1] as HTMLElement);
+    expect(seeks).toEqual([75, 75]);
+  });
+});

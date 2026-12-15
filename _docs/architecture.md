@@ -1591,6 +1591,7 @@ web/src/
   `lib/useMediaQuery.ts`, the only place that literal is written): one card per tombstone below 640 px, the table from there up; the
   per-row state (confirming, done, conflict, busy, error) lives in the list component so crossing 640 px keeps an open confirmation.
   The Ops queue depth (#466 item 2) uses the same 640 px switch: one card per kind (kind, then a `<dl>` of every state, `dead` last, unknown kinds and states included), the table from 640 px up; the region keeps its label "Queue depth by kind", and the card list has no `tabIndex`.
+  Compare (#466 item 3) uses the same switch: below 640 px each of its tables (run details, TL;DR, speakers, topics, claims, quotes) is stacked blocks, per row A's cell over B's under the wide headers' text, in the same labelled regions; from 640 px up the tables are unchanged.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

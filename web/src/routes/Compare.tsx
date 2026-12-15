@@ -18,6 +18,7 @@ import {
   selectionMatchesUrl,
 } from '../lib/compare'
 import { parseRoster } from '../lib/roster'
+import { NARROW_LAYOUT_QUERY, useMediaQuery } from '../lib/useMediaQuery'
 import { parseVideoId } from '../lib/videoId'
 
 const NOT_FOUND_NOTICE = 'A requested analysis was not found for this video. Showing the default comparison.'
@@ -303,6 +304,40 @@ function Heads({ a, b, first }: { a: AnalysisRun; b: AnalysisRun; first?: string
   )
 }
 
+/**
+ * Below 640 px (NARROW_LAYOUT_QUERY, #466) the comparison tables are stacked blocks, so
+ * B is on screen without sideways scroll: per row, A's cell over B's, each under its
+ * run's header text. No matchMedia (jsdom) means the table.
+ */
+function useWideTables(): boolean {
+  return useMediaQuery(NARROW_LAYOUT_QUERY, true)
+}
+
+/** A over B, each under the same words as the wide table's column headers. */
+function Stack({ a, b, cellA, cellB }: { a: AnalysisRun; b: AnalysisRun; cellA: ReactNode; cellB: ReactNode }) {
+  return (
+    <dl className="compare__facts">
+      <div className="compare__fact">
+        <dt>{`Analysis A (${label(a)})`}</dt>
+        <dd>{cellA}</dd>
+      </div>
+      <div className="compare__fact">
+        <dt>{`Analysis B (${label(b)})`}</dt>
+        <dd>{cellB}</dd>
+      </div>
+    </dl>
+  )
+}
+
+/** The narrow region: the table's label, no tabIndex (nothing scrolls). */
+function CardRegion({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div role="region" aria-label={name}>
+      {children}
+    </div>
+  )
+}
+
 /** One row, A's cell before B's. Not aligned: each side is its own list. */
 function SideBySide({
   title,
@@ -315,6 +350,16 @@ function SideBySide({
   b: AnalysisRun
   children: (run: AnalysisRun) => ReactNode
 }) {
+  const wide = useWideTables()
+  if (!wide) {
+    return (
+      <Section title={title}>
+        <CardRegion name={`${title} comparison`}>
+          <Stack a={a} b={b} cellA={children(a)} cellB={children(b)} />
+        </CardRegion>
+      </Section>
+    )
+  }
   return (
     <Section title={title}>
       <div className="table-scroll" role="region" aria-label={`${title} comparison`} tabIndex={0}>
@@ -349,6 +394,7 @@ function Aligned<T extends { start_sec: number | null }>({
   itemsB: T[]
   children: (item: T) => ReactNode
 }) {
+  const wide = useWideTables()
   const rows = alignByWindow(itemsA, itemsB)
   const cell = (items: T[]) =>
     items.length === 0 ? (
@@ -364,6 +410,17 @@ function Aligned<T extends { start_sec: number | null }>({
     <Section title={title}>
       {rows.length === 0 ? (
         <p>{`No ${noun} extracted in either analysis.`}</p>
+      ) : !wide ? (
+        <CardRegion name={`${title} comparison`}>
+          <ul className="compare__cards">
+            {rows.map((row) => (
+              <li key={row.window ?? 'none'} className="compare__card">
+                <p className="compare__head">{row.label}</p>
+                <Stack a={a} b={b} cellA={cell(row.a)} cellB={cell(row.b)} />
+              </li>
+            ))}
+          </ul>
+        </CardRegion>
       ) : (
         <div className="table-scroll" role="region" aria-label={`${title} comparison`} tabIndex={0}>
           <table className="table">
@@ -410,6 +467,26 @@ function Details({ a, b }: { a: AnalysisRun; b: AnalysisRun }) {
     ['claims, confidence low', n(ca.low), n(cb.low)],
     ['claims, confidence not given', n(ca.notGiven), n(cb.notGiven)],
   ]
+  const wide = useWideTables()
+  if (!wide) {
+    return (
+      <Section title="Run details">
+        <CardRegion name="Run details table">
+          <ul className="compare__cards">
+            {rows.map(([field, va, vb]) => (
+              <li key={field} className="compare__card">
+                <p className="compare__head">
+                  {field}
+                  {va !== vb && <> (differs)</>}
+                </p>
+                <Stack a={a} b={b} cellA={va} cellB={vb} />
+              </li>
+            ))}
+          </ul>
+        </CardRegion>
+      </Section>
+    )
+  }
   return (
     <Section title="Run details">
       <div className="table-scroll" role="region" aria-label="Run details table" tabIndex={0}>
