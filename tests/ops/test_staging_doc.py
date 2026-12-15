@@ -118,7 +118,9 @@ def test_down_v_appears_only_in_the_teardown_section() -> None:
 
 def test_runbook_states_the_hard_rules() -> None:
     text = " ".join(DOC.read_text().split())
-    assert "Owner confirmation needed" in text
+    assert "Owner confirmed (2026-12-16" in text
+    assert "Owner confirmation needed" not in text
+    assert "production is the native-Ubuntu laptop" in text
     assert "Shared daemon (supported)" in text
     assert "ytdigest-deps:latest" in text and "Shared deps image" in text
     assert "the only thing" not in text
