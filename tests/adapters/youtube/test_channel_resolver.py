@@ -156,3 +156,37 @@ def test_a_missing_handle_maps_to_permanent_source_error() -> None:
 
     with pytest.raises(PermanentSourceError):
         resolve_channel("handle", "zzqxnotarealhandle9981", runner=runner)
+
+
+@pytest.mark.parametrize(
+    ("kind", "name"), [("handle", "YouTube"), ("c", "YouTube"), ("user", "YouTube")]
+)
+def test_the_handle_is_the_responses_uploader_id_for_every_kind(kind: str, name: str) -> None:
+    runner = FakeRunner(completed(stdout=_info(uploader_id="@YouTube")))
+
+    resolved = resolve_channel(kind, name, runner=runner)
+
+    assert resolved.handle == "@YouTube"
+    assert len(runner.calls) == 1  # no extra call (#468)
+
+
+@pytest.mark.parametrize(
+    "uploader_id", [None, 5, "", "YouTube", YOUTUBE_ID, "@a b", "@a/b", "@" + "x" * 61]
+)
+def test_a_missing_or_invalid_uploader_id_is_no_handle_and_changes_nothing_else(
+    uploader_id: object,
+) -> None:
+    resolved = resolve_channel(
+        "handle", "x", runner=FakeRunner(completed(stdout=_info(uploader_id=uploader_id)))
+    )
+
+    assert resolved.handle is None
+    assert (resolved.channel_id, resolved.title) == (YOUTUBE_ID, "YouTube")
+
+
+def test_the_recorded_responses_without_uploader_id_resolve_with_no_handle() -> None:
+    resolved = resolve_channel(
+        "handle", "YouTube", runner=FakeRunner(completed(stdout=_fixture("handle_youtube.json")))
+    )
+
+    assert resolved.handle is None

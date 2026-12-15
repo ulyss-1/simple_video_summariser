@@ -14,7 +14,10 @@ fetch. A URL that does not end in ``=s<digits>`` is skipped, not fetched as-is.
 Everything yt-dlp prints is untrusted: each part that does not validate is
 "unknown", and one part failing never loses the other. The name is read from
 the same tab response as the avatar (no third call); a tab that names a
-different channel ID gives no name.
+different channel ID gives no name. The ``@handle`` (#468) is that response's
+``uploader_id`` and nothing else: ``channel_url`` is the ``/channel/UC...`` URL and
+carries no handle, and ``uploader_url`` is not parsed. It is validated by
+``common.youtube_refs.normalise_handle``; a tab for another channel gives none.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from adapters.youtube.logo import fetch_logo
 from adapters.youtube.ytdlp import ProcessRunner, run_process, run_ytdlp
 from common.errors import PermanentSourceError
 from common.models import ChannelInfo, ChannelLogo
-from common.youtube_refs import validate_channel_id
+from common.youtube_refs import normalise_handle, validate_channel_id
 
 _logger = logging.getLogger(__name__)
 
@@ -60,13 +63,26 @@ def channel_title(info: Any, channel_id: str) -> str | None:
     The whole tab is ignored when it names a channel ID other than ``channel_id``.
     ``title`` and ``uploader`` are not used: a tab's ``title`` can carry a suffix.
     """
-    if not isinstance(info, dict):
+    if not _names_channel(info, channel_id):
         return None
-    for key in ("channel_id", "id"):
-        named = info.get(key)
-        if named is not None and named != channel_id:
-            return None
     return normalise_title(info.get("channel"))
+
+
+def _names_channel(info: Any, channel_id: str) -> bool:
+    """False for a non-object, or a tab that names a channel ID other than ``channel_id``."""
+    if not isinstance(info, dict):
+        return False
+    return all(info.get(key) in (None, channel_id) for key in ("channel_id", "id"))
+
+
+def channel_handle(info: Any, channel_id: str) -> str | None:
+    """The ``uploader_id`` handle of a channel-tab ``info`` dict, or ``None`` if unknown.
+
+    Same guard as ``channel_title``: a tab naming another channel ID is ignored.
+    """
+    if not _names_channel(info, channel_id):
+        return None
+    return normalise_handle(info.get("uploader_id"))
 
 
 def avatar_url(info: Any) -> str | None:
@@ -135,6 +151,7 @@ class YouTubeChannelInfo:
         except Exception as exc:  # noqa: BLE001 - the other parts must survive
             _logger.warning("channel tab failed: %s", type(exc).__name__)
         title = channel_title(tab, channel_id)
+        handle = channel_handle(tab, channel_id)
         try:
             url = avatar_url(tab)
             if url is not None:
@@ -145,4 +162,4 @@ class YouTubeChannelInfo:
             count = self.video_count(channel_id)
         except Exception as exc:  # noqa: BLE001
             _logger.warning("channel video count failed: %s", type(exc).__name__)
-        return ChannelInfo(logo, count, title)
+        return ChannelInfo(logo, count, title, handle)

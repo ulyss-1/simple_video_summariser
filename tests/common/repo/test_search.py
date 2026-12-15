@@ -1253,7 +1253,7 @@ def test_the_sql_itself_returns_at_most_three_windows(conn: psycopg.Connection[A
     params = {"q": "zebra", "offset": 0, "limit": 5, "channels": None}
     [row] = conn.execute(SEARCH_SQL, params).fetchall()
 
-    windows = row[-5]
+    windows = row[-6]
 
     assert [w[0] for w in windows] == sorted(w[0] for w in windows)
     assert len(windows) == 3

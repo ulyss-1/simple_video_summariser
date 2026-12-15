@@ -266,6 +266,7 @@ def test_the_response_shape(api: TestClient, recorder: Recorder) -> None:
                 "transcript_source": "whisper",
                 "matched_in": ["transcript"],
                 "channel_match": None,
+                "channel_handle_match": None,
                 "excerpts": [
                     {
                         "spans": [

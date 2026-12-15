@@ -27,6 +27,7 @@ from common.errors import Cancelled
 from common.models import CatalogEntry, ChannelCatalog, FeedEntry, VideoMeta
 from common.queue import PostgresQueue
 from common.repo.backfill_requests import create_request
+from common.repo.channels import record_channel_info
 from common.repo.deleted_videos import BulkDeleted, delete_videos
 from common.repo.videos import JobGuard, guard_video_write, upsert_video
 from services.api.backfill import DeleteChannelResult, delete_channel
@@ -485,3 +486,37 @@ def test_a_bulk_delete_held_open_makes_the_channel_delete_wait_and_skip_that_vid
     state = _state(observer)
     assert (state["channels"], state["videos"]) == ([], [])
     assert state["tombstones"] == [KNOWN, SECOND]
+
+
+# --- against the channel_info handle write (#468) ---------------------------------------------
+
+
+def test_a_handle_write_behind_a_channel_delete_answers_gone_and_recreates_nothing(
+    conns: tuple[psycopg.Connection[Any], ...], pool: ThreadPoolExecutor
+) -> None:
+    other, deleter, observer = conns
+    held = _held_delete(pool, deleter)
+    held.wait_reached()
+    write = pool.submit(
+        record_channel_info,
+        other,
+        CHANNEL,
+        now=LATER,
+        logo=None,
+        video_count=None,
+        handle="@NewHandle",
+    )
+    _wait_until(
+        _blocked_by(observer, other.info.backend_pid, deleter.info.backend_pid),
+        "the handle write blocked behind the channel delete",
+    )
+
+    held.release()
+    held.result()
+    written = write.result(DEADLINE_SEC)
+    other.commit()
+
+    assert not written
+    assert _state(observer)["channels"] == []
+    assert _state(observer)["videos"] == []
+    assert observer.execute("SELECT count(*) FROM search_docs").fetchone() == (0,)

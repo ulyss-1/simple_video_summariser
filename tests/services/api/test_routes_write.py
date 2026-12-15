@@ -1052,3 +1052,79 @@ def test_json_requests_still_succeed_and_dedupe(
     assert (first.status_code, again.status_code) == (201, 200)
     assert again.json()["monitor_from"] == first.json()["monitor_from"]
     assert _counts(db) == (1, 1, 1)
+
+
+# --- the resolver's @handle is stored fill-only at registration (#468) ---
+
+
+def _handle_of(db: psycopg.Connection[Any]) -> str | None:
+    row = db.execute("SELECT handle FROM channels WHERE channel_id = %s", (CHANNEL,)).fetchone()
+    assert row is not None
+    return row[0]  # type: ignore[no-any-return]
+
+
+@pytest.mark.parametrize(
+    ("ref", "kind", "name"),
+    [
+        ("@Typed", "handle", "Typed"),
+        ("https://www.youtube.com/c/typed", "c", "typed"),
+        ("https://www.youtube.com/user/typed", "user", "typed"),
+    ],
+)
+def test_the_resolvers_handle_is_stored_not_the_typed_text(
+    api: TestClient,
+    db: psycopg.Connection[Any],
+    resolver: FakeResolver,
+    ref: str,
+    kind: str,
+    name: str,
+) -> None:
+    resolver.answers[(kind, name)] = ResolvedChannel(CHANNEL, "Resolved", "@CanonicalHandle")
+
+    response = api.post("/channels", json={"url": ref})
+
+    assert response.status_code == 201
+    assert _handle_of(db) == "@CanonicalHandle"
+    assert set(response.json()) == {
+        "channel_id", "active", "monitor_from", "added_at", "created", "resolved_from",
+    }
+
+
+def test_a_channel_id_reference_makes_no_lookup_and_leaves_the_handle_null(
+    api: TestClient, db: psycopg.Connection[Any], resolver: FakeResolver
+) -> None:
+    assert api.post("/channels", json={"url": CHANNEL}).status_code == 201
+    assert api.post(
+        "/channels", json={"url": f"https://www.youtube.com/channel/{CHANNEL}"}
+    ).status_code == 200
+
+    assert resolver.calls == []
+    assert _handle_of(db) is None
+
+
+def test_registering_again_never_overwrites_a_stored_handle(
+    api: TestClient, db: psycopg.Connection[Any], resolver: FakeResolver
+) -> None:
+    db.execute(
+        "INSERT INTO channels (channel_id, title, handle, active, monitor_from)"
+        " VALUES (%s, 'T', '@Planner', true, now())",
+        (CHANNEL,),
+    )
+    resolver.answers[("handle", "Typed")] = ResolvedChannel(CHANNEL, "T", "@Resolver")
+
+    assert api.post("/channels", json={"url": "@Typed"}).status_code == 200
+
+    assert _handle_of(db) == "@Planner"
+
+
+def test_a_resolver_without_a_handle_changes_nothing(
+    api: TestClient, db: psycopg.Connection[Any], resolver: FakeResolver
+) -> None:
+    resolver.answers[("handle", "Typed")] = ResolvedChannel(CHANNEL, "T")
+
+    assert api.post("/channels", json={"url": "@Typed"}).status_code == 201
+    assert _handle_of(db) is None
+
+    resolver.answers[("handle", "Typed")] = ResolvedChannel(CHANNEL, "T", "@Late")
+    assert api.post("/channels", json={"url": "@Typed"}).status_code == 200
+    assert _handle_of(db) == "@Late"  # NULL is filled by a later registration

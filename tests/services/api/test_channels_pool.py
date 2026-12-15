@@ -45,6 +45,7 @@ def _stub_writes(monkeypatch: pytest.MonkeyPatch) -> None:
         routes_write, "register_channel", lambda c, ch: RegisteredChannel(channel, True)
     )
     monkeypatch.setattr(routes_write, "fill_channel_title", lambda c, ch, t: None)
+    monkeypatch.setattr(routes_write, "fill_channel_handle", lambda c, ch, h: None)
 
 
 def _post(pool: FakePool, url: str, resolve: Any) -> Any:

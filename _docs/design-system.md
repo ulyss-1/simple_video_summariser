@@ -188,7 +188,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `<table>` | Every column header is `<th scope="col">`, and row headers are `<th scope="row">` (Ops job id, depth kind, Compare field and time window) |
 | `<ol>` / `<ul>` | `<ol>` where order matters (topics, search results, transcript segments with `start`); `<ul>` otherwise |
 | `<time>` | Every timestamp and date-time, with a machine `dateTime` where one is available |
-| `<mark>` | Matched search terms, in excerpts and (#455) in the channel name of the result's meta line. Browser default yellow highlight |
+| `<mark>` | Matched search terms, in excerpts and (#455) in the channel name of the result's meta line, and (#468) in the channel's `@handle`, shown after the name only when the handle is why the video matched. Browser default yellow highlight |
 | `<q>`, `<strong>`, `<small>`, `<code>`, `<pre>` | Quotes; topic titles and the active channel name; Ops hints and "finished"/"created"; the unknown path on the 404 page; the expanded traceback |
 
 **What does not exist:** modals or dialogs, cards, badges or pills, chips,

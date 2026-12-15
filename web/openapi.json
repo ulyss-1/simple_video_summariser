@@ -2852,6 +2852,20 @@
       },
       "SearchResult": {
         "properties": {
+          "channel_handle_match": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpanOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Handle Match"
+          },
           "channel_id": {
             "anyOf": [
               {
@@ -2980,7 +2994,8 @@
           "transcript_source",
           "matched_in",
           "excerpts",
-          "channel_match"
+          "channel_match",
+          "channel_handle_match"
         ],
         "title": "SearchResult",
         "type": "object"

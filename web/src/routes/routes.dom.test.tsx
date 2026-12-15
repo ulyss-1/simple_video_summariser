@@ -214,6 +214,7 @@ describe('search hit timestamp links through the shared route table', () => {
                   transcript_source: 'whisper',
                   matched_in: ['transcript'],
                   channel_match: null,
+                  channel_handle_match: null,
                   excerpts: [
                     { spans: [{ text: 'a zebra', match: true }], start_sec: 3723.9 },
                     { spans: [{ text: 'no time', match: false }], start_sec: null },

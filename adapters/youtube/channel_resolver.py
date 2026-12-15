@@ -3,7 +3,8 @@
 The URL is built here from the parsed name, never from the user's text, and
 yt-dlp is asked for one flat JSON object with no entries. The output is
 untrusted: the channel ID must be a canonical ``UC...`` ID, and a missing or
-disagreeing one is a ``ToolFailureError``.
+disagreeing one is a ``ToolFailureError``. The handle is the same response's
+``uploader_id`` (no extra call); an invalid or missing one is ``None``.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from adapters.youtube.channel_info import normalise_title
 from adapters.youtube.errors import decode_ytdlp_json
 from adapters.youtube.ytdlp import ProcessRunner, run_process, run_ytdlp
 from common.errors import ToolFailureError
-from common.youtube_refs import is_channel_id, validate_channel_id
+from common.youtube_refs import is_channel_id, normalise_handle, validate_channel_id
 
 DEFAULT_TIMEOUT_SEC = 20.0
 _FLAGS = ("--flat-playlist", "--dump-single-json", "--playlist-items", "0", "--no-warnings")
@@ -27,6 +28,7 @@ _PATH_PREFIX = {"handle": "@", "c": "c/", "user": "user/"}
 class ResolvedChannel:
     channel_id: str
     title: str | None
+    handle: str | None = None  # YouTube's own ``uploader_id``, never the typed text (#468)
 
 
 def resolve_channel(
@@ -62,4 +64,8 @@ def _parse(info: Any) -> ResolvedChannel:
         validated = validate_channel_id(channel_id)
     except ValueError:
         raise ToolFailureError("yt-dlp returned no valid channel ID") from None
-    return ResolvedChannel(channel_id=validated, title=normalise_title(info.get("channel")))
+    return ResolvedChannel(
+        channel_id=validated,
+        title=normalise_title(info.get("channel")),
+        handle=normalise_handle(info.get("uploader_id")),
+    )
