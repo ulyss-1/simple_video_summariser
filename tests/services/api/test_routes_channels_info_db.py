@@ -64,6 +64,7 @@ def test_the_list_gives_the_new_fields_and_the_never_checked_defaults(
     assert set(alpha) == {
         "channel_id", "title", "youtube_title", "custom_title", "active", "video_count",
         "added_at", "decoded_count", "youtube_video_count", "youtube_checked_at", "has_logo",
+        "handle",
     }  # fmt: skip
     assert (alpha["video_count"], alpha["decoded_count"]) == (3, 1)
     assert (alpha["youtube_video_count"], alpha["has_logo"]) == (455, True)
@@ -104,8 +105,23 @@ def test_the_get_channel_detail_keeps_its_shape(
 
     assert set(body) == {
         "channel_id", "title", "youtube_title", "custom_title", "active", "monitor_from",
-        "added_at", "video_count",
+        "added_at", "video_count", "handle",
     }  # fmt: skip
+
+
+def test_the_handle_is_returned_as_stored_or_null_in_the_list_and_the_detail(
+    db: psycopg.Connection[Any], api: TestClient
+) -> None:
+    read_seed.channel(db, A, "Alpha", handle="@BusinessWithBrian")
+    read_seed.channel(db, B, "Bravo")
+    db.execute("UPDATE channels SET custom_title = 'Mine' WHERE channel_id = %s", (A,))
+
+    items = {i["channel_id"]: i for i in api.get("/channels").json()["items"]}
+
+    assert (items[A]["handle"], items[A]["title"]) == ("@BusinessWithBrian", "Mine")
+    assert items[B]["handle"] is None
+    assert api.get(f"/channels/{A}").json()["handle"] == "@BusinessWithBrian"
+    assert api.get(f"/channels/{B}").json()["handle"] is None
 
 
 def test_the_logo_is_served_with_its_type_cache_and_nosniff_headers(

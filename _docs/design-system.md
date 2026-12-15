@@ -468,8 +468,8 @@ The stripes use the existing `--color-bg` and `--color-th-bg` tokens (light them
 #### Channel section and its two actions (#340)
 
 Above the range buttons, a `<section class="card" aria-labelledby>` with
-`<h2>Channel</h2>` reads "{title} · Following since {YYYY-MM-DD} · {N} videos in
-the Library" (UTC; the channel ID when the title is null or empty; "Not followed"
+`<h2>Channel</h2>` reads "{title} {handle} · Following since {YYYY-MM-DD} · {N} videos in
+the Library" (UTC; the channel ID when the title is null or empty; the handle (#476) is a muted `<span>` after the title, omitted when `null`, wrapping with `overflow-wrap: anywhere`; "Not followed"
 for an unfollowed channel, which also shows "New uploads are not checked. Add the
 channel again to follow it from now on." and a link to `/channels/add`). A 404 shows
 "Channel not found" + "Back to Library"; 503 and network errors use the 7.5 alert
@@ -512,7 +512,7 @@ not on the "Channel not found" page. "Videos from this channel" and "Search this
 `total` exceeds the items received). Followed channels come first, then the unfollowed,
 each group in the API's order (title, no title last) by default. Above the list a
 `<form class="card filters">` (shown only once channels were loaded) holds `Search channels`
-(`type="search"`, 100 characters), `Show` (All channels, Following, Not followed), `Sort by`
+(`type="search"`, 100 characters; it matches the title, the channel ID and the handle, case-insensitively, with or without a leading `@`), `Show` (All channels, Following, Not followed), `Sort by`
 (Followed first, Title, Date added, Videos in the Library, Decoded) and `Order` (only with an
 explicit sort; picking a key sets its default direction), plus "Clear all filters" while `q` or
 `followed` is set. The state lives in the URL (7.3) and works on the loaded channels, so no
@@ -534,6 +534,10 @@ narrow widths):
 - the title in `<strong>`, the display name (#449): the custom name, else the YouTube title, else the
   channel ID; and a text `.badge`:
   "Following" or "Not followed" (told by the text and the left border, never colour alone);
+- when the channel has a handle (#476), a muted line directly under the title and badge with the
+  handle text alone (`@veritasium`, as stored, no `Handle:` label); nothing when it is `null`. Plain
+  text, not a link, and it wraps (`overflow-wrap: anywhere`) so a 61-character handle never widens
+  the card; it stays visible in edit-name mode;
 - a muted line `Added {YYYY-MM-DD} · {N} video(s) in the Library · decoded {N}` (UTC; "Date
   unknown" when it does not parse; counts through `formatCount`) and a second one
   `{N} on YouTube, checked {YYYY-MM-DD}` or "not checked yet";

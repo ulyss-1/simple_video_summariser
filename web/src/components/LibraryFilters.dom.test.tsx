@@ -34,6 +34,7 @@ function channelsFetch() {
               has_logo: false,
               youtube_video_count: null,
               youtube_checked_at: null,
+              handle: null,
             })),
             total: 3,
             offset: 0,

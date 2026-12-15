@@ -25,6 +25,7 @@ test.describe('channel page controls', () => {
           active,
           added_at: '2026-09-01T00:00:00Z',
           monitor_from: '2026-09-01T00:00:00Z',
+          handle: null,
           video_count: 2,
         })
       if (path === `/api/channels/${UC}/unfollow` && method === 'POST') {

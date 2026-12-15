@@ -64,6 +64,18 @@ def test_a_name_shows_in_the_detail_and_the_list_and_the_youtube_title_is_kept(
     assert _row(db, A) == ("Foo", "My Name")
 
 
+def test_rename_and_reset_return_the_stored_handle_and_leave_the_column(
+    api: TestClient, db: psycopg.Connection[Any]
+) -> None:
+    seed.channel(db, A, "Foo", handle="@FooBar")
+
+    handles = [_rename(api, A, name).json()["handle"] for name in ("Mine", None)]
+
+    assert handles == ["@FooBar", "@FooBar"]
+    row = db.execute("SELECT handle FROM channels WHERE channel_id = %s", (A,)).fetchone()
+    assert row == ("@FooBar",)
+
+
 @pytest.mark.parametrize("blank", ["", "   ", None])
 def test_a_blank_resets_and_resetting_twice_is_a_no_op(
     api: TestClient, db: psycopg.Connection[Any], blank: str | None

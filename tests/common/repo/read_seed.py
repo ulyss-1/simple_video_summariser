@@ -18,10 +18,17 @@ def at(minutes: int) -> datetime:
     return T0 + timedelta(minutes=minutes)
 
 
-def channel(conn: psycopg.Connection[Any], channel_id: str, title: str | None = None) -> None:
+def channel(
+    conn: psycopg.Connection[Any],
+    channel_id: str,
+    title: str | None = None,
+    *,
+    handle: str | None = None,
+) -> None:
     conn.execute(
-        "INSERT INTO channels (channel_id, title) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-        (channel_id, title),
+        "INSERT INTO channels (channel_id, title, handle) VALUES (%s, %s, %s)"
+        " ON CONFLICT DO NOTHING",
+        (channel_id, title, handle),
     )
 
 

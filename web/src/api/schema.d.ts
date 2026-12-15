@@ -1303,6 +1303,8 @@ export interface components {
             channel_id: string;
             /** Custom Title */
             custom_title: string | null;
+            /** Handle */
+            handle: string | null;
             /**
              * Monitor From
              * Format: date-time
@@ -1330,6 +1332,8 @@ export interface components {
             custom_title: string | null;
             /** Decoded Count */
             decoded_count: number;
+            /** Handle */
+            handle: string | null;
             /** Has Logo */
             has_logo: boolean;
             /** Title */

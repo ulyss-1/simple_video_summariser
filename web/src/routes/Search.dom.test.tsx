@@ -986,6 +986,7 @@ function channelItem(id: string, title: string | null) {
     has_logo: false,
     youtube_video_count: null,
     youtube_checked_at: null,
+    handle: null,
   }
 }
 

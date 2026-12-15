@@ -11,7 +11,8 @@ function isChannelDetail(v: unknown): v is ChannelDetail {
     typeof o.active === 'boolean' &&
     typeof o.monitor_from === 'string' &&
     typeof o.video_count === 'number' &&
-    (o.title === null || typeof o.title === 'string')
+    (o.title === null || typeof o.title === 'string') &&
+    (o.handle === null || typeof o.handle === 'string')
   )
 }
 

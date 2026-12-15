@@ -35,6 +35,7 @@ function channel(id: string, over: Partial<ChannelItem> = {}): ChannelItem {
     has_logo: false,
     youtube_video_count: 40,
     youtube_checked_at: "2026-09-02T10:00:00Z",
+    handle: null,
     ...over,
   };
 }
@@ -77,6 +78,7 @@ beforeEach(() => {
       active: row.active,
       monitor_from: "2026-09-01T00:00:00Z",
       added_at: row.added_at,
+      handle: row.handle,
       video_count: row.video_count,
     });
   };
@@ -188,6 +190,17 @@ describe("opening the edit form", () => {
     expect((input() as HTMLInputElement).value).toBe("");
     expect(within(rowOf("Channel a")).queryByRole("textbox")).toBeNull();
     expect(patches()).toHaveLength(0);
+  });
+
+  it("keeps the handle visible while the name is edited", async () => {
+    rows = [channel(A, { handle: "@Chan.A" })];
+    mount();
+    await loaded();
+
+    await setupUser().click(editButton("Channel a"));
+
+    expect(input()).toBeTruthy();
+    expect(screen.getByText("@Chan.A")).toBeTruthy();
   });
 
   it("has an Edit name button of at least the touch target with a text label", async () => {
@@ -375,6 +388,29 @@ describe("a failed save", () => {
       expect(status().textContent).toBe("");
     },
   );
+
+  it("treats an answer without the handle key as a failed save", async () => {
+    patch = (id) =>
+      json({
+        channel_id: id,
+        title: "X",
+        youtube_title: "X",
+        custom_title: "X",
+        active: true,
+        monitor_from: "2026-09-01T00:00:00Z",
+        added_at: "2026-09-01T00:00:00Z",
+        video_count: 1,
+      });
+    mount();
+    await open();
+    const u = setupUser();
+    await u.type(input(), "X");
+    await u.click(screen.getByRole("button", { name: "Save" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not save the name.",
+    );
+  });
 });
 
 describe("a row with a custom name", () => {
