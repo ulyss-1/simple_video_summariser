@@ -1529,6 +1529,9 @@ web/src/
   no `matchMedia` means the table). In table mode Last error is the flexible column (no intrinsic width, a floor,
   clipped text), so Actions stays inside the region without sideways scroll at 1152 px and up with a font up to about
   20% wider than the default; a still-wider font pushes Actions out, reachable by scrolling the region (#465). Behaviour, texts and accessible names do not change, and no dependency, API or schema is added.
+  Recently deleted (#466 item 1) follows the same pattern with the narrower switch `NARROW_LAYOUT_QUERY` (`(min-width: 640px)`,
+  `lib/useMediaQuery.ts`, the only place that literal is written): one card per tombstone below 640 px, the table from there up; the
+  per-row state (confirming, done, conflict, busy, error) lives in the list component so crossing 640 px keeps an open confirmation.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While
