@@ -28,6 +28,7 @@ function detail(over: Partial<Detail> = {}): Detail {
     active: true,
     added_at: '2026-09-01T10:00:00Z',
     monitor_from: '2026-09-02T23:30:00Z',
+    handle: null,
     video_count: 3,
     ...over,
   }
@@ -108,6 +109,30 @@ describe('the channel section', () => {
     expect(section().compareDocumentPosition(range) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Unfollow channel' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Delete channel and its videos' })).toBeTruthy()
+  })
+
+  it('shows the handle after the name as plain text, and nothing when there is none', async () => {
+    current = detail({ handle: '@Exa<b>mple' })
+    await mount()
+    await loaded()
+    expect(section().textContent).toContain('Example channel @Exa<b>mple · Following since')
+    expect(section().querySelector('b')).toBeNull()
+  })
+
+  it('shows no handle text for a null handle', async () => {
+    current = detail({ handle: null })
+    await mount()
+    await loaded()
+    expect(section().textContent).not.toContain('@')
+    expect(section().querySelector('.channel-handle')).toBeNull()
+  })
+
+  it('rejects a detail response without the handle key', async () => {
+    const without: Partial<Detail> = detail()
+    delete without.handle
+    getDetail = () => json(without)
+    await mount()
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not load the channel.')
   })
 
   it('uses the channel ID for a missing title and the singular for one video', async () => {

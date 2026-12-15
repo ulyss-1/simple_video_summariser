@@ -34,6 +34,7 @@ const channelItem = {
   has_logo: false,
   youtube_video_count: null,
   youtube_checked_at: null,
+  handle: null,
 };
 
 const videoItem = {
@@ -64,6 +65,7 @@ const answers: Record<string, unknown> = {
     custom_title: MINE,
     active: true,
     monitor_from: "2026-09-02T00:00:00Z",
+    handle: null,
     added_at: "2026-09-01T10:00:00Z",
     video_count: 1,
   },

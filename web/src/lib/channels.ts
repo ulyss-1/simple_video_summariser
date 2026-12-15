@@ -140,7 +140,8 @@ export function viewChannels(
     return (
       needle === "" ||
       lower(c).includes(needle) ||
-      c.channel_id.toLowerCase().includes(needle)
+      c.channel_id.toLowerCase().includes(needle) ||
+      (c.handle !== null && c.handle.toLowerCase().includes(needle))
     );
   });
   const { sort } = state;

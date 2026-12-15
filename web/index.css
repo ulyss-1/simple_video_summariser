@@ -395,6 +395,10 @@ a:focus {
   margin: 0;
 }
 
+.channel-handle {
+  overflow-wrap: anywhere;
+}
+
 .channel-logo {
   flex: none;
   width: 48px;

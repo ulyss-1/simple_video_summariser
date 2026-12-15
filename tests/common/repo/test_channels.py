@@ -18,11 +18,13 @@ from common.repo.channels import (
     PollHealth,
     add_channel,
     channel_exists,
+    get_channel,
     get_channel_title,
     list_active_channels,
     list_channels,
     record_poll,
     register_channel,
+    rename_channel,
 )
 
 pytestmark = pytest.mark.integration
@@ -439,11 +441,12 @@ def _seed_channel(
     title: str | None,
     *,
     active: bool = True,
+    handle: str | None = None,
 ) -> None:
     conn.execute(
-        "INSERT INTO channels (channel_id, title, active, added_at)"
-        " VALUES (%s, %s, %s, %s)",
-        (channel_id, title, active, datetime(2026, 1, 1, tzinfo=UTC)),
+        "INSERT INTO channels (channel_id, title, active, added_at, handle)"
+        " VALUES (%s, %s, %s, %s, %s)",
+        (channel_id, title, active, datetime(2026, 1, 1, tzinfo=UTC), handle),
     )
 
 
@@ -477,6 +480,38 @@ def test_list_channels_lists_every_row_with_its_video_count(conn: psycopg.Connec
         ("UCd", "Delta", True, 0),
         ("UCc", None, False, 1),
     ]
+
+
+def test_list_get_and_rename_carry_the_stored_handle_and_list_stays_two_statements(
+    conn: psycopg.Connection,
+) -> None:
+    _seed_channel(conn, "UCa", "Alpha", handle="@Alpha.Official")
+    _seed_channel(conn, "UCb", "Bravo")
+    statements: list[str] = []
+    real_execute = conn.execute
+
+    def counting(query: Any, *args: Any, **kwargs: Any) -> Any:
+        statements.append(str(query))
+        return real_execute(query, *args, **kwargs)
+
+    conn.execute = counting  # type: ignore[method-assign]
+    try:
+        page = list_channels(conn, offset=0, limit=200)
+    finally:
+        conn.execute = real_execute  # type: ignore[method-assign]
+    renamed = rename_channel(conn, "UCa", "Mine")
+    detail = get_channel(conn, "UCa")
+
+    assert len(statements) == 2
+    assert [(c.channel_id, c.handle) for c in page.items] == [
+        ("UCa", "@Alpha.Official"),
+        ("UCb", None),
+    ]
+    assert renamed is not None and detail is not None
+    assert (renamed.handle, detail.handle) == ("@Alpha.Official", "@Alpha.Official")
+    assert detail.title == "Mine"
+    gone = get_channel(conn, "UCb")
+    assert gone is not None and gone.handle is None
 
 
 def test_list_channels_orders_untitled_last_and_breaks_ties_by_id(

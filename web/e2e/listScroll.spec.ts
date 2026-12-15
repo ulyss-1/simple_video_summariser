@@ -21,6 +21,7 @@ const chan = (i: number) => ({
   has_logo: false,
   youtube_video_count: null,
   youtube_checked_at: null,
+  handle: null,
 });
 const channels = Array.from({ length: ROWS }, (_, i) => chan(i + 1));
 

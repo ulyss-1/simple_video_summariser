@@ -50,6 +50,7 @@ const channel = {
   has_logo: false,
   youtube_video_count: null,
   youtube_checked_at: null,
+  handle: null,
 };
 
 let scrollTo: ReturnType<typeof vi.fn>;

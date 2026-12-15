@@ -34,6 +34,7 @@ function channel(id: string, over: Partial<ChannelItem> = {}): ChannelItem {
     has_logo: true,
     youtube_video_count: 40,
     youtube_checked_at: "2026-09-02T10:00:00Z",
+    handle: null,
     ...over,
   };
 }
@@ -190,6 +191,23 @@ describe("loading and errors", () => {
     );
   });
 
+  it.each([
+    ["missing", undefined],
+    ["a number", 5],
+  ])("rejects a channel whose handle is %s", async (_label, bad) => {
+    list = () =>
+      json({
+        items: [{ ...channel(A), handle: bad }],
+        total: 1,
+        offset: 0,
+        limit: 200,
+      });
+    mount();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Could not load the channels.",
+    );
+  });
+
   it("shows the empty state with the Add channel link and no list", async () => {
     rows = [];
     mount();
@@ -228,6 +246,34 @@ describe("the list", () => {
     expect(img.getAttribute("loading")).toBe("lazy");
   });
 
+  it("shows the handle as a muted line under the title and above the YouTube title", async () => {
+    rows = [
+      channel(A, {
+        handle: "@Veritasium",
+        title: "Mine",
+        youtube_title: "Channel a",
+        custom_title: "Mine",
+      }),
+      channel(B, { handle: "<b>x</b>" }),
+      channel(C),
+    ];
+    mount();
+    await loaded();
+    const row = rowOf("Mine");
+    const line = within(row).getByText("@Veritasium");
+    expect(line.className).toContain("muted");
+    expect(row.textContent).not.toContain("Handle");
+    const head = row.querySelector(".channel-row__head")!;
+    const youtube = within(row).getByText("YouTube title: Channel a");
+    expect(head.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line.compareDocumentPosition(youtube) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Literal text, never markup.
+    const literal = within(rowOf("Channel b")).getByText("<b>x</b>");
+    expect(literal.querySelector("b")).toBeNull();
+    // No handle: no extra element, only the three lines of text.
+    expect(rowOf("Channel c").querySelectorAll(".channel-row__body > p")).toHaveLength(2);
+  });
+
   it("the main-nav Add channel link is separate from the page link", async () => {
     mount();
     await loaded();
@@ -258,7 +304,7 @@ describe("the list", () => {
 
   it('shows "not checked yet" for null youtube fields, and 0 as a number', async () => {
     rows = [
-      channel(A, { youtube_video_count: null, youtube_checked_at: null }),
+      channel(A, { youtube_video_count: null, youtube_checked_at: null, handle: null }),
       channel(B, {
         youtube_video_count: 0,
         video_count: 0,

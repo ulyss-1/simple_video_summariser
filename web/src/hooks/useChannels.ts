@@ -24,7 +24,8 @@ function isChannelItem(v: unknown): v is ChannelItem {
     count(o.decoded_count) &&
     typeof o.has_logo === "boolean" &&
     (o.youtube_video_count === null || count(o.youtube_video_count)) &&
-    nullableString(o.youtube_checked_at)
+    nullableString(o.youtube_checked_at) &&
+    nullableString(o.handle)
   );
 }
 

@@ -23,6 +23,7 @@ interface Row {
   has_logo: boolean;
   youtube_video_count: number | null;
   youtube_checked_at: string | null;
+  handle: string | null;
 }
 
 const base = { added_at: "2026-09-01T00:00:00Z", decoded_count: 1 };
@@ -51,6 +52,7 @@ test.describe("channels page", () => {
         has_logo: true,
         youtube_video_count: 40,
         youtube_checked_at: "2026-09-02T10:00:00Z",
+        handle: null,
       },
       {
         channel_id: B,
@@ -60,6 +62,7 @@ test.describe("channels page", () => {
         has_logo: false,
         youtube_video_count: null,
         youtube_checked_at: null,
+        handle: null,
       },
       {
         channel_id: C,
@@ -69,6 +72,7 @@ test.describe("channels page", () => {
         has_logo: false,
         youtube_video_count: 0,
         youtube_checked_at: "2026-09-02T10:00:00Z",
+        handle: null,
       },
       {
         channel_id: D,
@@ -78,6 +82,7 @@ test.describe("channels page", () => {
         has_logo: true,
         youtube_video_count: 9,
         youtube_checked_at: "2026-09-03T10:00:00Z",
+        handle: null,
       },
     ];
     await page.route("**/api/**", async (route) => {
@@ -113,6 +118,7 @@ test.describe("channels page", () => {
         return fulfil({
           ...shown(rows.find((r) => r.channel_id === id)!),
           monitor_from: base.added_at,
+          handle: null,
         });
       }
       if (path === "/api/videos" && method === "GET") {
@@ -170,6 +176,7 @@ test.describe("channels page", () => {
           title: "Alpha",
           active: true,
           monitor_from: base.added_at,
+          handle: null,
           video_count: 2,
         });
       return fulfil({ items: [], total: 0, offset: 0, limit: 50 });
@@ -383,4 +390,86 @@ test.describe("channels page", () => {
       });
     }
   }
+
+  // #476: the handle line under the title. One 61-character handle (`@` + 60 word characters,
+  // nothing to break on) beside a channel with no handle.
+  const HANDLE = "@" + "h".repeat(30) + "Z".repeat(30);
+
+  for (const scheme of ["light", "dark"] as const) {
+    for (const width of [320, 360]) {
+      test(`a 61-character handle stays inside its card at ${width} px, ${scheme} theme`, async ({
+        page,
+      }) => {
+        rows[0]!.handle = HANDLE;
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto("/channels");
+        const card = page
+          .getByRole("list", { name: "Channels" })
+          .getByRole("listitem")
+          .filter({ hasText: "Alpha" });
+        const handle = card.getByText(HANDLE, { exact: true });
+        await expect(handle).toBeVisible();
+        await expect(card.getByText("Handle")).toHaveCount(0);
+
+        await expect
+          .poll(() =>
+            page.evaluate(
+              () =>
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+            ),
+          )
+          .toBe(0);
+        await expect
+          .poll(async () => {
+            const [outer, inner] = [
+              await card.boundingBox(),
+              await handle.boundingBox(),
+            ];
+            if (outer === null || inner === null) return false;
+            return (
+              inner.x >= outer.x &&
+              inner.x + inner.width <= outer.x + outer.width &&
+              inner.y >= outer.y &&
+              inner.y + inner.height <= outer.y + outer.height
+            );
+          })
+          .toBe(true);
+
+        for (const name of ["Open Alpha", "Unfollow Alpha", "Delete Alpha"]) {
+          const control = card.getByRole(name.startsWith("Open") ? "link" : "button", {
+            name,
+          });
+          await expect
+            .poll(async () => {
+              const box = await control.boundingBox();
+              return box !== null && box.height >= 44 && box.width >= 44;
+            })
+            .toBe(true);
+        }
+        // A channel with no handle gets no extra line.
+        const other = page
+          .getByRole("list", { name: "Channels" })
+          .getByRole("listitem")
+          .filter({ hasText: "Long title" });
+        await expect(other.getByText(/^@/)).toHaveCount(0);
+      });
+    }
+  }
+
+  test("finds a channel by its handle typed without the @", async ({ page }) => {
+    rows[0]!.handle = "@Veritasium";
+    await page.goto("/channels");
+    const items = page
+      .getByRole("list", { name: "Channels" })
+      .getByRole("listitem");
+    await expect(items).toHaveCount(4);
+
+    await page.getByLabel("Search channels").fill("veritas");
+
+    await expect(items).toHaveCount(1);
+    await expect(items.first()).toContainText("@Veritasium");
+    await expect(page.getByText("1 of 4 channels match")).toBeVisible();
+  });
 });

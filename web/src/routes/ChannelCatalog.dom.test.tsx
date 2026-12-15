@@ -81,6 +81,7 @@ class FakeApi {
         active: true,
         added_at: '2026-09-01T00:00:00Z',
         monitor_from: '2026-09-01T00:00:00Z',
+        handle: null,
         video_count: 2,
       })
     if (method === 'POST' && path === '/api/channels') return this.register()

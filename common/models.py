@@ -623,6 +623,7 @@ class ChannelListItem:
     has_logo: bool
     youtube_title: str | None  # ``title`` above is the display name (#449)
     custom_title: str | None
+    handle: str | None = None  # the channel's @handle as stored (#468, #476)
 
 
 @dataclass(frozen=True, slots=True)
