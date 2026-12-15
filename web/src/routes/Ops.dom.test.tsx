@@ -2395,3 +2395,112 @@ describe('queue depth cards and the table (#466)', () => {
     expect(within(depthSection()).queryByRole('region', { name: 'Queue depth by kind' })).toBeNull()
   })
 })
+
+describe('channels needing attention cards and the table (#466)', () => {
+  /** Stubs matchMedia for the 640 px query; the returned function flips it and fires the change event. */
+  function stubWidth(wide: boolean) {
+    const listeners = new Set<() => void>()
+    const mq = {
+      matches: wide,
+      addEventListener: (_: string, l: () => void) => listeners.add(l),
+      removeEventListener: (_: string, l: () => void) => listeners.delete(l),
+    }
+    const jobsMq = { matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }
+    vi.stubGlobal('matchMedia', (q: string) => {
+      if (q === WIDE_QUERY) return jobsMq
+      if (q !== NARROW_LAYOUT_QUERY) throw new Error(`unexpected media query ${q}`)
+      return mq
+    })
+    return (next: boolean) => {
+      mq.matches = next
+      act(() => listeners.forEach((l) => l()))
+    }
+  }
+
+  const BOTH = {
+    channel_id: 'UCabc',
+    title: 'Channel title',
+    poll_failing_since: '2026-10-02T00:00:00Z',
+    poll_failures: 3,
+    last_poll_err: 'failed',
+    feed_gap_detected_at: '2026-10-01T00:00:00Z',
+    feed_gap_reason: 'no_anchor' as const,
+  }
+  const GAP_ONLY = { ...BOTH, channel_id: 'UCgap', title: 'Gap only', poll_failing_since: null, poll_failures: 0, last_poll_err: null }
+  const FAIL_ONLY = { ...BOTH, channel_id: 'UCfail', title: 'Fail only', feed_gap_detected_at: null, feed_gap_reason: null }
+  const NO_TITLE = { ...GAP_ONLY, channel_id: 'UCnotitle', title: null }
+  const region = () => screen.getByRole('region', { name: 'Channels needing attention table' })
+  const cards = () => within(region()).queryAllByRole('listitem')
+  const labels = (card: HTMLElement) => Array.from(card.querySelectorAll('dt')).map((e) => e.textContent)
+
+  it('narrow: no table, column header or row; one list item per channel, with its title, labels and texts', async () => {
+    stubWidth(false)
+    stubFetch(api({ channels: () => channels([BOTH, GAP_ONLY, FAIL_ONLY, NO_TITLE]) }))
+    await mount()
+    expect(within(region()).queryByRole('table')).toBeNull()
+    expect(within(region()).queryAllByRole('columnheader')).toHaveLength(0)
+    expect(within(region()).queryAllByRole('row')).toHaveLength(0)
+    expect(cards()).toHaveLength(4)
+    expect(cards().map((c) => c.querySelector('.ops__job-head')?.textContent)).toEqual([
+      'Channel title',
+      'Gap only',
+      'Fail only',
+      'UCnotitle',
+    ])
+    const [both, gap, fail] = cards() as [HTMLElement, HTMLElement, HTMLElement]
+    expect(labels(both)).toEqual(['Conditions', 'Detected', 'Guidance'])
+    expect(within(both).getByText('RSS polling failure (3)')).toBeTruthy()
+    expect(within(both).getByText('Feed gap could not be recovered: no safe anchor')).toBeTruthy()
+    expect(within(both).getByText('Run a channel backfill to recover older uploads')).toBeTruthy()
+    expect(within(both).getByText('POST /api/channels/UCabc/backfill')).toBeTruthy()
+    expect(within(both).getByText('2026-10-02 00:00 UTC')).toBeTruthy()
+    expect(within(both).getByText('2026-10-01 00:00 UTC')).toBeTruthy()
+    expect(labels(gap)).toEqual(['Conditions', 'Detected', 'Guidance'])
+    expect(within(gap).queryByText(/RSS polling failure/)).toBeNull()
+    expect(labels(fail)).toEqual(['Conditions', 'Detected'])
+    expect(within(fail).getByText('RSS polling failure (3)')).toBeTruthy()
+    expect(within(fail).queryByText(/backfill/)).toBeNull()
+    expect(region().hasAttribute('tabindex')).toBe(false)
+  })
+
+  it('wide: the table with the four headers, no list items, a focusable region', async () => {
+    stubWidth(true)
+    stubFetch(api({ channels: () => channels([BOTH]) }))
+    await mount()
+    expect(
+      within(region())
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Channel', 'Conditions', 'Detected', 'Guidance'])
+    expect(cards()).toHaveLength(0)
+    expect(region().getAttribute('tabindex')).toBe('0')
+  })
+
+  it('without matchMedia it is the table', async () => {
+    stubFetch(api({ channels: () => channels([BOTH]) }))
+    await mount()
+    expect(within(region()).getByRole('table')).toBeTruthy()
+    expect(cards()).toHaveLength(0)
+  })
+
+  it('crossing 640 px flips the layout without a reload and keeps the texts', async () => {
+    const setWide = stubWidth(false)
+    stubFetch(api({ channels: () => channels([BOTH]) }))
+    await mount()
+    expect(cards()).toHaveLength(1)
+    setWide(true)
+    expect(within(region()).getByRole('table')).toBeTruthy()
+    expect(within(region()).getByText('POST /api/channels/UCabc/backfill')).toBeTruthy()
+    setWide(false)
+    expect(within(region()).queryByRole('table')).toBeNull()
+    expect(cards()).toHaveLength(1)
+  })
+
+  it('narrow: the empty list still shows No channels need attention', async () => {
+    stubWidth(false)
+    stubFetch(api({ channels: () => channels([]) }))
+    await mount()
+    expect(screen.getByText('No channels need attention')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Channels needing attention table' })).toBeNull()
+  })
+})
