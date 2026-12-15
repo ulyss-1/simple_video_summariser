@@ -25,6 +25,7 @@ function item(channel_id: string, title: string | null) {
     added_at: "2026-09-01T00:00:00Z",
     decoded_count: 0,
     has_logo: false,
+    handle: null,
     youtube_video_count: null,
     youtube_checked_at: null,
   };
