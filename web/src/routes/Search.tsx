@@ -44,13 +44,22 @@ export function Search() {
 
   // A click on a result's channel name lands the reader on the new list's top once it
   // has navigated (the chip row appears above the heading, so measure after the commit).
+  // The chip shows the channel's ID until the channel list arrives and the name is shorter,
+  // so the scroll waits for that too: scrolled earlier, the heading would drift up.
   const showTopAfterNavigation = useRef(false)
+  const chipsSettled = useRef(false)
   const locationKey = useLocation().key
-  useEffect(() => {
+  const showTopWhenSettled = () => {
     if (!showTopAfterNavigation.current) return
+    if (channels.length > 0 && !chipsSettled.current) return
     showTopAfterNavigation.current = false
     showListTop(headingRef.current)
-  }, [locationKey])
+  }
+  const onChipsSettled = (settled: boolean) => {
+    chipsSettled.current = settled
+    if (settled) showTopWhenSettled()
+  }
+  useEffect(showTopWhenSettled, [locationKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const goToPage = (target: number) => {
     if (q === null) return
@@ -91,7 +100,7 @@ export function Search() {
 
       <SearchForm key={q ?? ''} initial={q ?? ''} onSubmit={submit} inputRef={inputRef} />
 
-      {channels.length > 0 && <ChannelChips ids={channels} onRemove={(id) => setChannels(channels.filter((c) => c !== id))} />}
+      {channels.length > 0 && <ChannelChips ids={channels} onSettled={onChipsSettled} onRemove={(id) => setChannels(channels.filter((c) => c !== id))} />}
 
       {q === null ? (
         <p className="muted">Search what was said in processed videos</p>
@@ -180,19 +189,35 @@ export function Search() {
 // The channel's display name (#449) from the shared channel list, or its ID until the list
 // is loaded or when the channel is not in it. Only mounted with a filter, so an unfiltered
 // search makes no /channels request.
-function useChannelName(): (id: string) => string {
-  const listed = useChannels().data?.items
-  return (id) => listed?.find((c) => c.channel_id === id)?.title ?? id
+function useChannelName(): { nameOf: (id: string) => string; settled: boolean } {
+  const query = useChannels()
+  const listed = query.data?.items
+  return {
+    nameOf: (id) => listed?.find((c) => c.channel_id === id)?.title ?? id,
+    settled: !query.isPending,
+  }
 }
 
 function ChannelNames({ ids }: { ids: string[] }) {
-  const nameOf = useChannelName()
+  const { nameOf } = useChannelName()
   return <>{ids.map(nameOf).join(', ')}</>
 }
 
 // The Library's "Active filters" group (design-system 7.4): one chip per channel.
-function ChannelChips({ ids, onRemove }: { ids: string[]; onRemove: (id: string) => void }) {
-  const nameOf = useChannelName()
+function ChannelChips({
+  ids,
+  onRemove,
+  onSettled,
+}: {
+  ids: string[]
+  onRemove: (id: string) => void
+  onSettled: (settled: boolean) => void
+}) {
+  const { nameOf, settled } = useChannelName()
+  useEffect(() => {
+    onSettled(settled)
+    return () => onSettled(false)
+  }, [settled]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="row" role="group" aria-label="Active filters">
       {ids.map((id) => (

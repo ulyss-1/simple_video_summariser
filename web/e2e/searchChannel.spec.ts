@@ -47,6 +47,9 @@ async function stubApi(
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/channels") {
+      // Slow, so the chip shows the channel ID for a while: the list's top must still
+      // end up at the viewport top once the name replaces it and the chip row shrinks.
+      await new Promise((r) => setTimeout(r, 300));
       return route.fulfill(
         json({
           items: [item(A, names.a), item(B, names.b)],
