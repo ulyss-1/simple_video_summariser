@@ -155,14 +155,14 @@ def test_fill_for_an_unknown_channel_creates_nothing(conn: psycopg.Connection[An
     assert conn.execute("SELECT count(*) FROM channels").fetchone() == (0,)
 
 
-def test_the_list_and_detail_objects_do_not_carry_the_handle(
+def test_the_list_and_detail_objects_carry_the_stored_handle(
     conn: psycopg.Connection[Any],
 ) -> None:
-    _seed(conn, "@Hidden")
+    _seed(conn, "@Shown")
 
     detail = channels_repo.get_channel(conn, CH)
     page = channels_repo.list_channels(conn, offset=0, limit=10)
 
     assert detail is not None
-    assert not hasattr(detail, "handle")
-    assert not any(hasattr(item, "handle") for item in page.items)
+    assert detail.handle == "@Shown"
+    assert [item.handle for item in page.items] == ["@Shown"]

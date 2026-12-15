@@ -191,7 +191,7 @@ class ChannelDetail:
     monitor_from: datetime
     added_at: datetime
     video_count: int
-    handle: str | None = None  # stored as YouTube returned it, with the @ (#468, #476)
+    handle: str | None  # stored as YouTube returned it, with the @ (#468, #476)
 
 
 def get_channel(conn: psycopg.Connection[Any], channel_id: str) -> ChannelDetail | None:
