@@ -510,6 +510,17 @@ describe('the catalog', () => {
     expect(screen.getByText('No uploads were listed for this channel.')).toBeTruthy()
   })
 
+  it('links to Search limited to this channel (#478)', async () => {
+    await mountCatalog(new FakeApi())
+    expect(screen.getByRole('link', { name: 'Search this channel' }).getAttribute('href')).toBe(`/search?channel=${UC}`)
+  })
+
+  it('has no Search link on the not-found page (#478)', async () => {
+    install(new FakeApi())
+    await mount('/channels/not-a-channel/catalog')
+    expect(screen.queryByRole('link', { name: 'Search this channel' })).toBeNull()
+  })
+
   it('does not call the network for a malformed channel id', async () => {
     const api = new FakeApi()
     install(api)

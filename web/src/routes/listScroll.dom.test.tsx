@@ -158,6 +158,7 @@ describe("Search paging and submit show the top of the list (#477)", () => {
     transcript_source: "whisper",
     matched_in: ["transcript"],
     channel_match: null,
+    channel_handle_match: null,
     excerpts: [],
   });
 

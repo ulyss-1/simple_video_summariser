@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, ClassVar
 
 import psycopg
 import pytest
@@ -335,3 +335,109 @@ def test_the_task_is_registered_with_its_own_lock_and_interval() -> None:
 
     assert tasks["channel_info"].interval_sec == 77
     assert planner_main.LOCK_KEYS["channel_info"] == (planner_main.LOCK_NAMESPACE, 11)
+
+
+# --- the @handle (#468) ---
+
+
+def _stored_handle(db: psycopg.Connection[Any], cid: str) -> str | None:
+    row = db.execute("SELECT handle FROM channels WHERE channel_id = %s", (cid,)).fetchone()
+    assert row is not None
+    return row[0]  # type: ignore[no-any-return]
+
+
+class _RecordingCursor(psycopg.Cursor[Any]):
+    queries: ClassVar[list[str]] = []
+
+    def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+        type(self).queries.append(str(query))
+        return super().execute(query, *args, **kwargs)
+
+
+def test_a_fetched_handle_is_stored_in_the_same_single_update_as_the_rest(
+    head_dsn: str, db: psycopg.Connection[Any]
+) -> None:
+    db.execute("DELETE FROM channels WHERE channel_id <> %s", (A,))
+    source = FakeSource({A: ChannelInfo(LOGO, 10, "Renamed", "@Alpha")})
+    _RecordingCursor.queries = []
+
+    with psycopg.connect(head_dsn, autocommit=True, cursor_factory=_RecordingCursor) as counted:
+        _run(counted, source)
+
+    updates = [q for q in _RecordingCursor.queries if "UPDATE channels" in q]
+    assert len(updates) == 1
+    assert all(f in updates[0] for f in ("handle =", "title =", "logo_image =", "youtube_video_count ="))
+    assert _stored_handle(db, A) == "@Alpha"
+    assert (_title(db, A), _row(db, A)) == ("Renamed", ("image/jpeg", 10, NOW, NOW))
+
+
+def test_an_unknown_handle_keeps_the_stored_one_and_still_stamps_the_attempt(
+    db: psycopg.Connection[Any],
+) -> None:
+    db.execute("UPDATE channels SET handle = '@Keep' WHERE channel_id IN (%s, %s)", (A, B))
+    source = FakeSource({A: ChannelInfo(LOGO, 10, None, None), B: RuntimeError("boom")})
+
+    with capture_logs() as logs:
+        _run(db, source)
+
+    assert _stored_handle(db, A) == "@Keep"
+    assert _stored_handle(db, B) == "@Keep"  # the whole fetch raised
+    assert _row(db, A)[3] == NOW and _row(db, B)[3] == NOW
+    assert [e for e in logs if e["event"] == "channel_info.handle_changed"] == []
+
+
+def test_a_changed_handle_overwrites_and_logs_once_and_an_unchanged_one_logs_nothing(
+    db: psycopg.Connection[Any],
+) -> None:
+    db.execute("UPDATE channels SET handle = '@Old', custom_title = 'Secret Mine'"
+               " WHERE channel_id = %s", (A,))
+    db.execute("UPDATE channels SET handle = '@Same' WHERE channel_id = %s", (B,))
+    source = FakeSource(
+        {
+            A: ChannelInfo(LOGO, 10, None, "@New"),
+            B: ChannelInfo(LOGO, 10, None, "@Same"),
+            C: ChannelInfo(LOGO, 10, None, "@Fresh"),  # NULL before: a change from None
+        }
+    )
+
+    with capture_logs() as logs:
+        _run(db, source)
+
+    changed = [e for e in logs if e["event"] == "channel_info.handle_changed"]
+    assert sorted((e["channel_id"], e["old_handle"], e["new_handle"]) for e in changed) == [
+        (A, "@Old", "@New"),
+        (C, None, "@Fresh"),
+    ]
+    assert {e["log_level"] for e in changed} == {"info"}
+    assert "Secret Mine" not in str(logs)
+    assert [_stored_handle(db, c) for c in (A, B, C)] == ["@New", "@Same", "@Fresh"]
+
+
+def test_an_unfollowed_channel_is_not_refreshed_and_keeps_its_handle(
+    db: psycopg.Connection[Any],
+) -> None:
+    db.execute("DELETE FROM channels WHERE channel_id <> %s", (A,))
+    db.execute("UPDATE channels SET active = false, handle = '@Kept' WHERE channel_id = %s", (A,))
+    source = FakeSource({A: ChannelInfo(LOGO, 10, None, "@Other")})
+
+    assert _run(db, source) == 0
+
+    assert source.fetched == []
+    assert _stored_handle(db, A) == "@Kept"
+
+
+def test_a_refresh_reindexes_the_videos_in_the_same_write_and_keeps_the_custom_name(
+    db: psycopg.Connection[Any],
+) -> None:
+    db.execute("DELETE FROM channels WHERE channel_id <> %s", (A,))
+    db.execute("UPDATE channels SET custom_title = 'Mine' WHERE channel_id = %s", (A,))
+    db.execute("INSERT INTO videos (video_id, channel_id, title) VALUES ('hdl00000001', %s, 'P')", (A,))
+
+    _run(db, FakeSource({A: ChannelInfo(LOGO, 10, None, "@Zebrafish")}))
+
+    row = db.execute("SELECT custom_title FROM channels WHERE channel_id = %s", (A,)).fetchone()
+    assert row == ("Mine",)
+    found = db.execute(
+        "SELECT video_id FROM search_docs WHERE fts @@ plainto_tsquery('english', 'zebrafish')"
+    ).fetchall()
+    assert found == [("hdl00000001",)]

@@ -380,6 +380,9 @@ class SearchResult(VideoFields):
     #: The channel's display name with the query words marked (#455); non-null
     #: exactly when ``"channel"`` is in ``matched_in``.
     channel_match: list[SpanOut] | None
+    #: The channel's ``@handle`` with the query words marked (#468); non-null exactly
+    #: when the handle contains a query word, and then ``"channel"`` is in ``matched_in``.
+    channel_handle_match: list[SpanOut] | None
 
 
 class SearchPage(BaseModel):
@@ -413,6 +416,14 @@ def search_page(page: RepoSearchPage, *, limit: int, offset: int) -> SearchPage:
                     None
                     if hit.channel_match is None
                     else [SpanOut(text=span.text, match=span.match) for span in hit.channel_match]
+                ),
+                channel_handle_match=(
+                    None
+                    if hit.channel_handle_match is None
+                    else [
+                        SpanOut(text=span.text, match=span.match)
+                        for span in hit.channel_handle_match
+                    ]
                 ),
             )
             for hit in page.results

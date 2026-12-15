@@ -245,3 +245,66 @@ def test_a_failing_logo_or_uploads_call_still_returns_the_name() -> None:
         completed(fixture("channel_tab")), completed(stderr="ERROR: boom", returncode=1)
     )
     assert adapter(runner).fetch(CHANNEL).title == "Joseph Carlson"
+
+
+# --- the @handle from the same tab response (#468) ---
+
+
+def test_the_recorded_channel_tab_gives_the_handle_from_uploader_id_with_two_calls() -> None:
+    runner = FakeRunner(completed(fixture("channel_tab")), completed(fixture("uploads")))
+
+    info = adapter(runner).fetch(CHANNEL)
+
+    assert info.handle == "@JosephCarlsonShow"
+    assert len(runner.calls) == 2  # the handle needs no third call
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},  # no uploader_id
+        {"uploader_id": None},
+        {"uploader_id": 5},
+        {"uploader_id": CHANNEL},  # a channel ID is not a handle
+        {"uploader_id": "@a b"},
+        {"uploader_id": "@a%41"},
+        {"uploader_id": "@Name", "channel_id": "UC" + "z" * 22},  # tab names another channel
+        {"uploader_id": "@Name", "id": "UC" + "z" * 22},
+    ],
+)
+def test_a_handle_that_does_not_validate_is_unknown_and_the_rest_survives(
+    fields: dict[str, Any],
+) -> None:
+    tab_json = json.dumps({"thumbnails": [], "channel": "Name", **fields})
+    runner = FakeRunner(completed(tab_json), completed(fixture("uploads")))
+
+    info = adapter(runner).fetch(CHANNEL)
+
+    assert (info.handle, info.video_count) == (None, 455)
+    if "channel_id" in fields or "id" in fields:
+        assert info.title is None  # the same guard as the name
+    else:
+        assert info.title == "Name"  # a bad handle never makes another part unknown
+
+
+@pytest.mark.parametrize(
+    "tab_out", [completed(stderr="ERROR: boom", returncode=1), completed("nope")]
+)
+def test_a_failed_tab_gives_no_handle_and_keeps_the_count(tab_out: Any) -> None:
+    runner = FakeRunner(tab_out, completed(fixture("uploads")))
+
+    info = adapter(runner).fetch(CHANNEL)
+
+    assert (info.handle, info.video_count) == (None, 455)
+
+
+def test_a_failing_logo_or_uploads_call_still_returns_the_handle() -> None:
+    runner = FakeRunner(completed(fixture("channel_tab")), completed(fixture("uploads")))
+    assert adapter(runner, logo=ToolFailureError("x")).fetch(CHANNEL).handle == (
+        "@JosephCarlsonShow"
+    )
+
+    runner = FakeRunner(
+        completed(fixture("channel_tab")), completed(stderr="ERROR: boom", returncode=1)
+    )
+    assert adapter(runner).fetch(CHANNEL).handle == "@JosephCarlsonShow"

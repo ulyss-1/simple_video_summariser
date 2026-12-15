@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useMediaQuery } from "./useMediaQuery";
+import { NARROW_LAYOUT_QUERY, useMediaQuery } from "./useMediaQuery";
 
 function Probe({ fallback }: { fallback: boolean }) {
   return (
-    <p>{useMediaQuery("(min-width: 640px)", fallback) ? "wide" : "narrow"}</p>
+    <p>{useMediaQuery(NARROW_LAYOUT_QUERY, fallback) ? "wide" : "narrow"}</p>
   );
 }
 
@@ -28,7 +28,7 @@ describe("useMediaQuery", () => {
     vi.stubGlobal("matchMedia", matchMedia);
     const { unmount } = render(<Probe fallback />);
     expect(screen.getByText("narrow")).toBeTruthy();
-    expect(matchMedia).toHaveBeenCalledWith("(min-width: 640px)");
+    expect(matchMedia).toHaveBeenCalledWith(NARROW_LAYOUT_QUERY);
     mq.matches = true;
     act(() => listeners.forEach((l) => l()));
     expect(screen.getByText("wide")).toBeTruthy();

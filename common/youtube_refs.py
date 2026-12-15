@@ -34,6 +34,23 @@ _SHORT_HOST = "youtu.be"
 _ID_PATH_PREFIXES = ("shorts", "live", "embed")
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://")
 _BAD_CHARS = re.compile(r"[\x00-\x20\x7f-\x9f\\]")
+_STORED_HANDLE = re.compile(r"@[\w.\-]{1,60}")
+
+
+def normalise_handle(value: object) -> str | None:
+    """A channel ``@handle`` as stored in ``channels.handle`` (#468), or ``None``.
+
+    ``None`` means unknown: the value is not a ``str``, or after NULs are removed
+    and whitespace is stripped it does not match ``@`` plus 1 to 60 of ``\\w``
+    (Unicode), ``.`` and ``-``. Other control characters, ``%``, spaces, ``<``,
+    ``>``, ``&`` and ``/`` therefore make it unknown, never a half-decoded value.
+    The ``@`` and the case are kept as YouTube returns them. Pure; the database
+    CHECK ``channels_handle_shape_check`` is a weaker mirror of this shape.
+    """
+    if not isinstance(value, str):
+        return None
+    cleaned = value.replace("\x00", "").strip()
+    return cleaned if _STORED_HANDLE.fullmatch(cleaned) else None
 
 
 def is_channel_id(value: object) -> bool:

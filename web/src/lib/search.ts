@@ -113,6 +113,12 @@ export function searchHref(q: string | null, page: number, channels: readonly st
   return p.toString()
 }
 
+/** The Search page URL limited to these channels, with no query: the idle page and the chips of #467 (#478). */
+export function searchChannelHref(channels: readonly string[]): string {
+  const query = searchHref(null, 1, channels)
+  return query === '' ? '/search' : `/search?${query}`
+}
+
 /** The GET /search query, typed from the schema. `q` is encoded by the request helper only. */
 export function searchQuery(
   q: string,
@@ -196,6 +202,8 @@ function isResult(v: unknown): boolean {
     Array.isArray(v.matched_in) &&
     v.matched_in.every((f) => typeof f === 'string' && MATCHED_FIELDS.includes(f)) &&
     (v.channel_match === null || (Array.isArray(v.channel_match) && v.channel_match.every(isSpan))) &&
+    (v.channel_handle_match === null ||
+      (Array.isArray(v.channel_handle_match) && v.channel_handle_match.every(isSpan))) &&
     Array.isArray(v.excerpts) &&
     v.excerpts.every(isExcerpt)
   )

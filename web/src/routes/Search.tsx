@@ -352,6 +352,16 @@ function ResultItem({
           span.match ? <mark key={j}>{span.text}</mark> : <Fragment key={j}>{span.text}</Fragment>,
         )
       : channel
+  // The handle shows only when it is why the video matched (#468), marked like the name.
+  const handleSpans = (r.channel_handle_match ?? []).filter((s) => s.text !== '')
+  const handle =
+    handleSpans.length > 0 ? (
+      <span>
+        {handleSpans.map((span, j) =>
+          span.match ? <mark key={j}>{span.text}</mark> : <Fragment key={j}>{span.text}</Fragment>,
+        )}
+      </span>
+    ) : null
   return (
     <li className="search__result card">
       <h3 className="search__title">
@@ -372,7 +382,8 @@ function ResultItem({
           >
             {channelName}
           </Link>
-        )}{' '}
+        )}
+        {handle !== null && <> {handle}</>}{' '}
         · <span>{publishedDate(r.published_at) ?? 'Date unknown'}</span>
         {r.unavailable !== null && (
           <>

@@ -1716,6 +1716,8 @@ export interface components {
         };
         /** SearchResult */
         SearchResult: {
+            /** Channel Handle Match */
+            channel_handle_match: components["schemas"]["SpanOut"][] | null;
             /** Channel Id */
             channel_id: string | null;
             /** Channel Match */

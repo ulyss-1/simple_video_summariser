@@ -11,6 +11,7 @@ import structlog
 
 from common.models import Channel, ChannelListItem, ChannelLogo, ChannelPage
 from common.repo._hygiene import clean_text
+from common.youtube_refs import normalise_handle
 
 _log = structlog.get_logger(__name__)
 
@@ -550,6 +551,22 @@ def fill_channel_title(conn: psycopg.Connection[Any], channel_id: str, title: st
     )
 
 
+def fill_channel_handle(conn: psycopg.Connection[Any], channel_id: str, handle: str | None) -> None:
+    """Set ``handle`` on a channel whose handle is NULL; a stored one is kept (#468).
+
+    ``handle`` goes through ``normalise_handle``: ``None`` and an invalid value
+    change nothing. Fill-only, like ``fill_channel_title``, so registering a
+    channel again never overwrites a handle the planner refreshed.
+    """
+    clean = normalise_handle(handle)
+    if clean is None:
+        return
+    conn.execute(
+        "UPDATE channels SET handle = %(handle)s WHERE channel_id = %(id)s AND handle IS NULL",
+        {"id": channel_id, "handle": clean},
+    )
+
+
 def get_channel_logo(conn: psycopg.Connection[Any], channel_id: str) -> ChannelLogo | None:
     """The stored logo of ``channel_id``, or ``None`` (no logo, or no such channel) (#446)."""
     row = conn.execute(
@@ -589,6 +606,8 @@ class ChannelInfoWrite:
     found: bool
     title_changed: bool = False
     old_title: str | None = None  # the stored title the same statement replaced
+    handle_changed: bool = False
+    old_handle: str | None = None  # the stored handle the same statement replaced
 
     def __bool__(self) -> bool:
         return self.found
@@ -602,18 +621,21 @@ def record_channel_info(
     logo: ChannelLogo | None,
     video_count: int | None,
     title: str | None = None,
+    handle: str | None = None,
 ) -> ChannelInfoWrite:
     """Store one refresh outcome with a single ``UPDATE``; falsy if the channel is gone (#446).
 
     ``info_attempted_at`` is always set. The logo columns move together and only
     with a ``logo``; the count and its check time move together and only with a
     ``video_count``; ``title`` (#456) overwrites the stored YouTube title only when
-    it is not blank. A part that is ``None`` keeps its old value. Never an upsert,
+    it is not blank, and ``handle`` (#468) only when ``normalise_handle`` accepts it
+    (an invalid one is dropped here, so it can never fail the CHECK and lose the
+    other parts). A part that is ``None`` keeps its old value. Never an upsert,
     so a channel deleted during the fetch is not recreated. ``custom_title`` is
     never mentioned: ``rename_channel`` is its only writer (#449).
 
-    The result says whether the stored title changed and what it was; the old
-    value is read by the same statement (a locking CTE), so it is right under a
+    The result says whether the stored title and handle changed and what they were;
+    the old values are read by the same statement (a locking CTE), so it is right under a
     concurrent write.
     """
     sets = ["info_attempted_at = %(now)s"]
@@ -634,13 +656,24 @@ def record_channel_info(
         params["title"] = new_title
     else:
         new_title = None
+    new_handle = normalise_handle(handle)
+    if new_handle is not None:
+        sets.append("handle = %(handle)s")
+        params["handle"] = new_handle
     row = conn.execute(
-        "WITH old AS (SELECT title FROM channels WHERE channel_id = %(channel_id)s FOR UPDATE)"
+        "WITH old AS (SELECT title, handle FROM channels"
+        " WHERE channel_id = %(channel_id)s FOR UPDATE)"
         f" UPDATE channels SET {', '.join(sets)} FROM old"
-        " WHERE channels.channel_id = %(channel_id)s RETURNING old.title",
+        " WHERE channels.channel_id = %(channel_id)s RETURNING old.title, old.handle",
         params,
     ).fetchone()
     if row is None:
         return ChannelInfoWrite(False)
-    old = row[0]
-    return ChannelInfoWrite(True, new_title is not None and new_title != old, old)
+    old, old_handle = row
+    return ChannelInfoWrite(
+        True,
+        new_title is not None and new_title != old,
+        old,
+        new_handle is not None and new_handle != old_handle,
+        old_handle,
+    )
