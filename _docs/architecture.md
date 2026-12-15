@@ -1517,8 +1517,9 @@ web/src/
   come from `matched_in` and `channel_match`.
 - **Ops jobs layout (#462).** The Ops jobs list renders one stacked card per job below 1152 px and the table from
   1152 px up (`WIDE_QUERY` in `lib/ops.ts`; 1152 px is `--content-width`, #465), chosen by a viewport hook (`useMediaQuery` in `lib/`, `window.matchMedia` through `useSyncExternalStore`;
-  no `matchMedia` means the table). Behaviour, texts and accessible names do not change, and no dependency, API or
-  schema is added.
+  no `matchMedia` means the table). In table mode Last error is the flexible column (no intrinsic width, a floor,
+  clipped text), so Actions stays inside the region without sideways scroll at 1152 px and up, whatever the font
+  width (#465). Behaviour, texts and accessible names do not change, and no dependency, API or schema is added.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

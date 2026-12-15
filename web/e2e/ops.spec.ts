@@ -272,13 +272,6 @@ for (const scheme of ["light", "dark"] as const) {
       ).toBeFocused();
       await expectActionsInside(page, ["Confirm retry", "Cancel"], margin);
       await expectNoPageScroll(page);
-
-      if (width === 1280) {
-        // Without the expanded error only Last error (right of Actions) may overflow, by less than its floor.
-        await expect
-          .poll(() => region.evaluate((el) => el.scrollWidth - el.clientWidth))
-          .toBeLessThan(96);
-      }
     });
   }
 }

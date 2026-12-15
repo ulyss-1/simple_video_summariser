@@ -997,25 +997,27 @@ mark {
   margin: 0;
 }
 
-/* The table is used from 1152 px (72rem = --content-width, #465), so its floor is
- * the widest region there can be: from 1184 px up it does not scroll sideways. Headers
- * and Kind stay on one line so a narrow column never breaks "State" mid-word; the
- * State badge is one line, its note wraps (below). */
+/* The table is used from 1152 px (72rem = --content-width, #465). It has no min-width
+ * of its own and no fixed pixel column: every column but the last shrinks to its
+ * longest unbreakable word (headers, Kind, the State badge and the error class stay
+ * on one line, so "State" never breaks mid-word), and Last error, the flexible column,
+ * gives way: it contributes no intrinsic width, keeps a floor, and clips its text.
+ * Actions sits left of it and stays inside the region at any font width. */
 .ops__jobs {
-  min-width: 72rem;
+  min-width: 0;
 }
 
 .ops__jobs th,
 .ops__jobs td:nth-child(3),
-.ops__jobs td:nth-child(4) .badge {
+.ops__jobs td:nth-child(4) .badge,
+.ops__jobs td:nth-child(7) > span:first-child,
+.ops__jobs td:nth-child(8) > span {
   overflow-wrap: normal;
   white-space: nowrap;
 }
 
-/* Table mode (#465): Kind to Time never break inside a word, number, date or
- * error class; only spaces wrap. The squeeze goes to Last error, the last column.
- * Video is clamped to three lines (the full title is its tooltip), the State note
- * is capped so it wraps at spaces instead of widening the column. */
+/* Kind to Time never break inside a word, number, date or error class; only spaces
+ * wrap. Video is clamped to three lines (the full title is its tooltip). */
 .ops__jobs td:nth-child(n + 2):nth-child(-n + 8) {
   overflow-wrap: normal;
   word-break: normal;
@@ -1023,7 +1025,7 @@ mark {
 
 .ops__jobs td:nth-child(2) a {
   display: -webkit-box;
-  max-width: 16rem;
+  max-width: 12rem;
   overflow: hidden;
   overflow-wrap: break-word;
   -webkit-box-orient: vertical;
@@ -1032,40 +1034,68 @@ mark {
 
 .ops__jobs td:nth-child(4) small {
   display: block;
-  max-width: 8rem;
+  max-width: 7rem;
+}
+
+/* The date never breaks at its hyphens; "finished" / "created" goes under it. */
+.ops__jobs td:nth-child(8) small {
+  display: block;
 }
 
 .ops__jobs th,
 .ops__jobs td {
-  padding-inline: 0.375rem;
+  padding-inline: 0.25rem;
 }
 
 .ops__jobs progress {
-  width: 7rem;
+  width: 5rem;
 }
 
-/* Last error absorbs what is left: a floor so it stays readable, the collapsed text
+/* The error class is a label, not prose: a size down saves a column's worth of width. */
+.ops__jobs td:nth-child(7) {
+  font-size: 0.875em;
+}
+
+/* Actions: buttons and their confirmations stack in one narrow column. */
+.ops__jobs td:nth-child(9) {
+  max-width: 12rem;
+}
+
+.ops__jobs td:nth-child(9) > .btn,
+.ops__jobs td:nth-child(9) .ops__confirm .btn {
+  display: block;
+}
+
+.ops__jobs td:nth-child(9) > .btn + .btn,
+.ops__jobs td:nth-child(9) .ops__confirm .btn + .btn {
+  margin: var(--space-sm) 0 0;
+}
+
+.ops__jobs td:nth-child(9) .ops__confirm {
+  margin-bottom: var(--space-sm);
+}
+
+/* Last error absorbs what is left: a share of the width but no intrinsic size
+ * (contain: inline-size), a floor so it stays readable, the collapsed text
  * clipped to four lines (Show full error opens all of it). */
+.ops__jobs th:nth-child(10),
 .ops__jobs td:nth-child(10) {
-  min-width: 9rem;
+  width: 25%;
+  min-width: 4.5rem;
 }
 
 .ops__jobs td:nth-child(10) > span {
   display: -webkit-box;
   overflow: hidden;
+  contain: inline-size;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
-}
-
-.ops__jobs td:nth-child(4) time,
-.ops__jobs td:nth-child(7) > span:first-child,
-.ops__jobs td:nth-child(8) > span {
-  white-space: nowrap;
 }
 
 /* A short verb label never breaks (.btn breaks anywhere); the cell widens
  * instead. "Show full error" sits in prose, so it may still wrap between words. */
 .ops__jobs td .btn {
+  padding-inline: var(--space-sm);
   white-space: nowrap;
   overflow-wrap: normal;
   word-break: normal;

@@ -710,13 +710,18 @@ Not design decisions, just drift to fix or settle when styling lands:
   (list reset), `ops__job` (card padding and divider), `ops__job-head` (title line, 44 px link),
   `ops__facts` / `ops__fact` (label over value, `<dt>` in `--color-muted`), and `.ops__job .btn`,
   `.ops__confirm`, `pre` rules that repeat the table's nowrap buttons and wrapping confirmation.
-  From 1152 px up the table is used: `.ops__jobs` has `min-width: 72rem` (the widest region
-  there is), no word, number, date or error
-  class in Kind to Time breaks inside itself (only spaces wrap); the State badge stays on one line
-  and its note is capped at 8rem and wraps at spaces; Video is clamped to three lines (the full
-  title is its `title`); Progress is 7rem wide; Last error has a 9rem floor and its collapsed text
-  is clipped to four lines, so it absorbs the squeeze: with the worst case the region may scroll by
-  under 96 px, all of it right of Actions, which stays inside the region. Ops jobs columns, in order: Job, Video,
+  From 1152 px up the table is used. It has no min-width and no sideways scroll of its own to
+  rely on: Actions stays fully inside the region, at least 16 px from its right edge, with no
+  scrolling, at 1152 px and wider, whatever the font (checked with a font about 30% wider than
+  the default). Last error, the last column, is the flexible one: it adds no intrinsic width
+  (`contain: inline-size`), keeps a 4.5rem floor, and its collapsed text is clipped to four lines
+  (Show full error opens all of it). If the other columns ever outgrow the region, only Last
+  error, right of Actions, goes past the edge and scrolls. The other columns are only as wide as
+  their longest unbreakable word: no word, number, date or error class in Kind to Time breaks
+  inside itself (only spaces wrap); the State badge stays on one line and its note is capped at
+  7rem; Video is clamped to three lines (the full title is its `title`); Progress is 5rem
+  wide; the error class is a size down; Actions stacks its buttons and confirmations in a column
+  of at most 12rem. Ops jobs columns, in order: Job, Video,
   Kind, State, Progress, Attempts, Error class, Time, Actions, Last error
   (Actions before the long error text, #461).
 - **Buttons in table cells:** a button whose label is a short verb (Retry,
