@@ -2493,6 +2493,9 @@ connector cannot reach `api` or `db`. Its config is rendered from
 credentials JSON is a file secret from `CLOUDFLARED_CREDENTIALS_FILE`, and the
 file is merged only with an explicit `-f` (or `COMPOSE_FILE`), so `compose.yml`
 and the dev overlay never define it. One tunnel per environment.
+A staging stack (#427) is the same files under the project `ytdigest-staging`,
+with its own env file, port, tunnel and per-candidate `IMAGE_TAG`, on the
+owner's WSL machine and never on the prod host: `_docs/staging.md`.
 
 For Anthropic secret-file deployments, merge the opt-in
 `compose.anthropic.yml` after this base file. It declares a required host file,

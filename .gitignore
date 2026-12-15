@@ -27,3 +27,6 @@ data/bakeoff/
 # Playwright output (#177)
 web/test-results/
 web/playwright-report/
+
+# Staging env file (#427); .env.staging.example is the committed template.
+.env.staging
