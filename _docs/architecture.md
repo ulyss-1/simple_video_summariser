@@ -1590,7 +1590,7 @@ web/src/
   `500`. The other direction is safe: old images on a `0030` database never name the column, and the old API
   reports a handle-only hit under `analysis` with no excerpt. The column starts NULL and each followed channel gets its
   handle at its next `channel_info` turn, within about a day. Downgrade to `0029` only with the old images running.
-- **Ops jobs layout (#462).** The Ops jobs list renders one stacked card per job below 1152 px and the table from
+- **Narrow table layouts (#462, #466).** The Ops jobs list renders one stacked card per job below 1152 px and the table from
   1152 px up (`WIDE_QUERY` in `lib/ops.ts`; 1152 px is `--content-width`, #465), chosen by a viewport hook (`useMediaQuery` in `lib/`, `window.matchMedia` through `useSyncExternalStore`;
   no `matchMedia` means the table). In table mode Last error is the flexible column (no intrinsic width, a floor,
   clipped text), so Actions stays inside the region without sideways scroll at 1152 px and up with a font up to about
@@ -1603,6 +1603,7 @@ web/src/
   The Library (#466 item 4) uses it too: one card per video below 640 px (select box and title, then Channel, Published, Status, Transcript), the table from 640 px up; the sort buttons of the headers become a "Sort" group above the cards, the region "Videos" has no `tabIndex` in cards.
   The channel catalog and the playlist import (#466 item 5) use it as well: one card per upload or entry below 640 px (select box and title, then Description, Published, Status; Status alone for a playlist), the table from 640 px up; their regions "Channel uploads" and "Playlist videos" carry `role="region"`, the label and `tabIndex={0}` on the table and no `tabIndex` in cards.
   Ops channels needing attention (#466 item 6) uses it too: one card per channel below 640 px (title or channel ID, then Conditions, Detected and, for a feed gap, Guidance), the table from 640 px up; the region "Channels needing attention table" has `tabIndex={0}` on the table and none in cards.
+  Close-out (#466 item 7): every table of the SPA now has a narrow layout. Re-measured at 320, 360, 640, 768, 1024 and 1280 px, light and dark (identical): no table region scrolls sideways at 320, 360, 768, 1024 or 1280 px, and none at 640 px except the Library when a row has a failed status with a long `error_class` (29 to 35 px up to `LLM_INVALID_OUTPUT`; accepted, under 50 px, gone by about 700 px). Compare's tables have no slack at exactly 640 px (576 px table in a 576 px region). The Ops jobs table is excluded (#465).
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While
