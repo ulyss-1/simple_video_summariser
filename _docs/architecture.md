@@ -1592,6 +1592,7 @@ web/src/
   per-row state (confirming, done, conflict, busy, error) lives in the list component so crossing 640 px keeps an open confirmation.
   The Ops queue depth (#466 item 2) uses the same 640 px switch: one card per kind (kind, then a `<dl>` of every state, `dead` last, unknown kinds and states included), the table from 640 px up; the region keeps its label "Queue depth by kind", and the card list has no `tabIndex`.
   Compare (#466 item 3) uses the same switch: below 640 px each of its tables (run details, TL;DR, speakers, topics, claims, quotes) is stacked blocks, per row A's cell over B's under the wide headers' text, in the same labelled regions; from 640 px up the tables are unchanged.
+  The Library (#466 item 4) uses it too: one card per video below 640 px (select box and title, then Channel, Published, Status, Transcript), the table from 640 px up; the sort buttons of the headers become a "Sort" group above the cards, the region "Videos" has no `tabIndex` in cards.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While
@@ -1616,7 +1617,9 @@ web/src/
   confirmation and sends one `POST /videos/delete` (#238) through
   `useBulkDeleteVideos`; the cache cleanup after a delete is shared with
   `useDeleteVideo` (`hooks/forgetVideos.ts`). Processing rows are selectable
-  (#303).
+  (#303). Below 640 px (#466 item 4, `NARROW_LAYOUT_QUERY`) the rows are cards and the
+  four sort buttons move to a "Sort" group above them; selection and the confirmation sit in `Library`,
+  above the layout switch.
 - **Add several videos (#240).** A disclosure on the Library opens a
   one-URL-or-ID-per-line form that sends one `POST /videos/batch` (#341) through
   `useSubmitVideosBatch` (`retry: 0`, invalidates `videos` and `ops`). The client
