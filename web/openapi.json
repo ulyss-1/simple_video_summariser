@@ -4957,6 +4957,27 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "Repeated; OR-ed. Unique canonical channel IDs, at most MAX_CHANNEL_FILTER.",
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeated; OR-ed. Unique canonical channel IDs, at most MAX_CHANNEL_FILTER.",
+              "title": "Channel"
+            }
           }
         ],
         "responses": {

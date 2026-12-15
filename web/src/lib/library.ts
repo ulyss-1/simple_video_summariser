@@ -139,7 +139,7 @@ export const EMPTY_STATE: LibraryState = {
   page: 1,
 }
 
-const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/
+export const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/
 const WHOLE_NUMBER = /^[1-9][0-9]*$/
 
 export type LibraryKey = 'channel' | 'from' | 'to' | 'status' | 'sort' | 'order' | 'page'

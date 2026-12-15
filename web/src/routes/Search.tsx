@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Fragment, useEffect, useId, useRef, useState, type RefObject } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { formatTimestamp } from '../components/Timestamp'
 import { buildMomentHref } from '../lib/moment'
+import { useChannels } from '../hooks/useChannels'
 import { SearchError, useSearch, type SearchPage } from '../hooks/useSearch'
 import { publishedDate } from '../lib/library'
+import { KEEP_SCROLL, showListTop } from '../lib/scroll'
 import {
   excerptFragments,
   MAX_QUERY_CHARS,
@@ -27,7 +29,7 @@ const MATCHED_LABELS: Record<Result['matched_in'][number], string> = {
 // Everything shown is a React text node: stored text is never parsed as HTML.
 export function Search() {
   const [params, setParams] = useSearchParams()
-  const { q, page, corrected } = parseSearchParams(params)
+  const { q, page, channels, corrected } = parseSearchParams(params)
 
   // Invalid q/page are dropped from the URL (replace, not push). This render
   // already ignores them, so nothing invalid is ever requested or shown.
@@ -36,19 +38,37 @@ export function Search() {
     if (fix !== null) setParams(new URLSearchParams(fix), { replace: true })
   }, [fix, setParams])
 
-  const query = useSearch(q, page)
+  const query = useSearch(q, page, channels)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  // A click on a result's channel name lands the reader on the new list's top once it
+  // has navigated (the chip row appears above the heading, so measure after the commit).
+  const showTopAfterNavigation = useRef(false)
+  const locationKey = useLocation().key
+  useEffect(() => {
+    if (!showTopAfterNavigation.current) return
+    showTopAfterNavigation.current = false
+    showListTop(headingRef.current)
+  }, [locationKey])
 
   const goToPage = (target: number) => {
     if (q === null) return
-    setParams(new URLSearchParams(searchHref(q, target)))
+    setParams(new URLSearchParams(searchHref(q, target, channels)), KEEP_SCROLL)
     // The results stay mounted while the next page loads, so the heading exists.
     headingRef.current?.focus()
   }
 
+  // A filter change always resets to page 1 (design-system 7.3) and keeps the scroll position.
+  const setChannels = (next: string[]) => {
+    setParams(new URLSearchParams(searchHref(q, 1, next)), KEEP_SCROLL)
+    if (q === null) inputRef.current?.focus()
+    else headingRef.current?.focus()
+  }
+
   const submit = (next: string) => {
-    const target = next === '' ? '' : searchHref(next, 1)
-    if (target !== params.toString()) setParams(new URLSearchParams(target))
+    const target = searchHref(next === '' ? null : next, 1, channels)
+    if (target !== params.toString()) setParams(new URLSearchParams(target), KEEP_SCROLL)
   }
 
   const data = q === null ? undefined : query.data
@@ -61,7 +81,7 @@ export function Search() {
   let liveText = ''
   if (failed) liveText = errorText(query.error)
   else if (pastEnd) liveText = 'No results on this page'
-  else if (noResults) liveText = 'No transcripts match this search'
+  else if (noResults) liveText = channels.length === 0 ? 'No transcripts match this search' : ''
   else if (data !== undefined)
     liveText = `Results ${data.offset + 1}–${data.offset + data.results.length}`
 
@@ -69,7 +89,9 @@ export function Search() {
     <section className="page search">
       <h1>Search</h1>
 
-      <SearchForm key={q ?? ''} initial={q ?? ''} onSubmit={submit} />
+      <SearchForm key={q ?? ''} initial={q ?? ''} onSubmit={submit} inputRef={inputRef} />
+
+      {channels.length > 0 && <ChannelChips ids={channels} onRemove={(id) => setChannels(channels.filter((c) => c !== id))} />}
 
       {q === null ? (
         <p className="muted">Search what was said in processed videos</p>
@@ -80,6 +102,11 @@ export function Search() {
           </h2>
           <p role="status" aria-live="polite" className="muted">
             {liveText}
+            {noResults && channels.length > 0 && (
+              <>
+                No matches in <ChannelNames ids={channels} />
+              </>
+            )}
           </p>
           {loading && <p>Searching…</p>}
           {failed && !(query.error instanceof SearchError && query.error.status === 422) && (
@@ -93,9 +120,19 @@ export function Search() {
               not excluded with -.
             </p>
           )}
+          {noResults && channels.length > 0 && (
+            <p>
+              <button type="button" className="btn" onClick={() => setChannels([])}>
+                Search all channels
+              </button>
+            </p>
+          )}
           {pastEnd && (
             <p>
-              <Link to={{ search: searchHref(q, 1) }} onClick={() => headingRef.current?.focus()}>
+              <Link
+                to={{ search: searchHref(q, 1, channels) }}
+                onClick={() => headingRef.current?.focus()}
+              >
                 Go to page 1
               </Link>
             </p>
@@ -104,7 +141,14 @@ export function Search() {
             <>
               <ol className="search__results">
                 {data.results.map((r) => (
-                  <ResultItem key={r.video_id} result={r} />
+                  <ResultItem
+                    key={r.video_id}
+                    result={r}
+                    q={q}
+                    onChannelLink={() => {
+                      showTopAfterNavigation.current = true
+                    }}
+                  />
                 ))}
               </ol>
               <nav aria-label="Pagination" className="pagination">
@@ -133,6 +177,43 @@ export function Search() {
   )
 }
 
+// The channel's display name (#449) from the shared channel list, or its ID until the list
+// is loaded or when the channel is not in it. Only mounted with a filter, so an unfiltered
+// search makes no /channels request.
+function useChannelName(): (id: string) => string {
+  const listed = useChannels().data?.items
+  return (id) => listed?.find((c) => c.channel_id === id)?.title ?? id
+}
+
+function ChannelNames({ ids }: { ids: string[] }) {
+  const nameOf = useChannelName()
+  return <>{ids.map(nameOf).join(', ')}</>
+}
+
+// The Library's "Active filters" group (design-system 7.4): one chip per channel.
+function ChannelChips({ ids, onRemove }: { ids: string[]; onRemove: (id: string) => void }) {
+  const nameOf = useChannelName()
+  return (
+    <div className="row" role="group" aria-label="Active filters">
+      {ids.map((id) => (
+        <span key={id} className="row">
+          <span>
+            Channel: <strong>{nameOf(id)}</strong>
+          </span>
+          <button
+            className="btn"
+            type="button"
+            aria-label={`Remove channel filter: ${nameOf(id)}`}
+            onClick={() => onRemove(id)}
+          >
+            Remove channel filter
+          </button>
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function errorText(error: unknown): string {
   if (error instanceof SearchError) {
     if (error.status === 503) return 'Search is unavailable right now. Try again shortly.'
@@ -143,7 +224,15 @@ function errorText(error: unknown): string {
 
 // Keyed by the URL's query, so Back/Forward and a deep link reset the box while
 // typing (which does not change the URL) never does.
-function SearchForm({ initial, onSubmit }: { initial: string; onSubmit: (q: string) => void }) {
+function SearchForm({
+  initial,
+  onSubmit,
+  inputRef,
+}: {
+  initial: string
+  onSubmit: (q: string) => void
+  inputRef: RefObject<HTMLInputElement | null>
+}) {
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | null>(null)
   const inputId = useId()
@@ -178,6 +267,7 @@ function SearchForm({ initial, onSubmit }: { initial: string; onSubmit: (q: stri
           <label htmlFor={inputId}>Search transcripts</label>
           <input
             id={inputId}
+            ref={inputRef}
             type="search"
             name="q"
             className="input"
@@ -204,24 +294,46 @@ function nonEmpty(s: string | null): string | null {
   return s === null || s.trim() === '' ? null : s
 }
 
-function ResultItem({ result: r }: { result: Result }) {
+function ResultItem({
+  result: r,
+  q,
+  onChannelLink,
+}: {
+  result: Result
+  q: string
+  onChannelLink: () => void
+}) {
   const fragments = excerptFragments(r.excerpts)
   const channel = nonEmpty(r.channel_title) ?? nonEmpty(r.channel_id) ?? 'Unknown channel'
   // The matched words of the display name (#455); plain text when the channel did not match.
   const channelSpans = (r.channel_match ?? []).filter((s) => s.text !== '')
+  const channelName =
+    channelSpans.length > 0
+      ? channelSpans.map((span, j) =>
+          span.match ? <mark key={j}>{span.text}</mark> : <Fragment key={j}>{span.text}</Fragment>,
+        )
+      : channel
   return (
     <li className="search__result card">
       <h3 className="search__title">
         <Link to={`/videos/${encodeURIComponent(r.video_id)}`}>{nonEmpty(r.title) ?? r.video_id}</Link>
       </h3>
       <div className="muted">
-        <span>
-          {channelSpans.length > 0
-            ? channelSpans.map((span, j) =>
-                span.match ? <mark key={j}>{span.text}</mark> : <Fragment key={j}>{span.text}</Fragment>,
-              )
-            : channel}
-        </span>{' '}
+        {r.channel_id === null ? (
+          <span>{channelName}</span>
+        ) : (
+          // Replaces the filter with this one channel (#467); the label starts with the visible
+          // text (label in name) and leaves the marks out.
+          <Link
+            to={{ search: searchHref(q, 1, [r.channel_id]) }}
+            {...KEEP_SCROLL}
+            className="search__channel"
+            aria-label={`${channel}, search only in this channel`}
+            onClick={onChannelLink}
+          >
+            {channelName}
+          </Link>
+        )}{' '}
         · <span>{publishedDate(r.published_at) ?? 'Date unknown'}</span>
         {r.unavailable !== null && (
           <>

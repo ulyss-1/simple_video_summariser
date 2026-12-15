@@ -3,6 +3,7 @@
 // the excerpt render model. No React. The server (#43) stays authoritative;
 // these checks only avoid sending requests that are certain to be rejected.
 import type { components, operations } from '../api'
+import { CHANNEL_ID, MAX_CHANNELS } from './library'
 
 type SearchPage = components['schemas']['SearchPage']
 type Span = components['schemas']['SpanOut']
@@ -45,7 +46,9 @@ export interface SearchUrlState {
   /** A validated, trimmed query, or null for the idle state. */
   q: string | null
   page: number
-  /** The URL with invalid `q`/`page` fixed (unknown keys untouched), or null if nothing changed. */
+  /** The validated `channel` values (#467); a bad, duplicate or over-cap set is dropped whole. */
+  channels: string[]
+  /** The URL with invalid `q`/`page`/`channel` fixed (unknown keys untouched), or null if nothing changed. */
   corrected: URLSearchParams | null
 }
 
@@ -83,24 +86,55 @@ export function parseSearchParams(params: URLSearchParams): SearchUrlState {
     }
   }
 
-  return { q, page, corrected: changed ? next : null }
+  // Same rules as the Library: any malformed or duplicate value, or too many, drops the whole key.
+  let channels = params.getAll('channel')
+  if (
+    channels.length > MAX_CHANNELS ||
+    new Set(channels).size !== channels.length ||
+    !channels.every((c) => CHANNEL_ID.test(c))
+  ) {
+    next.delete('channel')
+    changed = true
+    channels = []
+  }
+
+  return { q, page, channels, corrected: changed ? next : null }
 }
 
-/** The view's own URL query string (no leading `?`); page 1 is left out. */
-export function searchHref(q: string, page: number): string {
-  const p = new URLSearchParams({ q })
-  if (page > 1) p.set('page', String(page))
+/**
+ * The view's own URL query string (no leading `?`): `q`, each `channel`, then
+ * `page` (page 1 is left out). A null `q` writes the channels only (#467).
+ */
+export function searchHref(q: string | null, page: number, channels: readonly string[] = []): string {
+  const p = new URLSearchParams()
+  if (q !== null) p.set('q', q)
+  for (const channel of channels) p.append('channel', channel)
+  if (q !== null && page > 1) p.set('page', String(page))
   return p.toString()
 }
 
 /** The GET /search query, typed from the schema. `q` is encoded by the request helper only. */
-export function searchQuery(q: string, page: number): NonNullable<operations['get_search_search_get']['parameters']['query']> {
-  return { q, limit: SEARCH_PAGE_SIZE, offset: offsetForPage(page) }
+export function searchQuery(
+  q: string,
+  page: number,
+  channels: readonly string[] = [],
+): NonNullable<operations['get_search_search_get']['parameters']['query']> {
+  const query: NonNullable<operations['get_search_search_get']['parameters']['query']> = {
+    q,
+    limit: SEARCH_PAGE_SIZE,
+    offset: offsetForPage(page),
+  }
+  if (channels.length > 0) query.channel = [...channels]
+  return query
 }
 
 /** The same query as a query string. The request helper takes `searchQuery` directly. */
-export function buildSearchRequest(q: string, page: number): URLSearchParams {
-  return new URLSearchParams(Object.entries(searchQuery(q, page)).map(([k, v]) => [k, String(v)]))
+export function buildSearchRequest(q: string, page: number, channels: readonly string[] = []): URLSearchParams {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(searchQuery(q, page, channels))) {
+    for (const item of Array.isArray(value) ? value : [value]) params.append(key, String(item))
+  }
+  return params
 }
 
 // ---- response -------------------------------------------------------------

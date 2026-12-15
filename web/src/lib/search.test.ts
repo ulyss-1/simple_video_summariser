@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { MAX_CHANNELS } from './library'
 import {
   buildSearchRequest,
   excerptFragments,
@@ -8,6 +9,7 @@ import {
   offsetForPage,
   parseSearchParams,
   searchHref,
+  searchQuery,
   validateQuery,
 } from './search'
 
@@ -67,7 +69,7 @@ describe('parseSearchParams', () => {
   const parse = (s: string) => parseSearchParams(new URLSearchParams(s))
 
   it('is idle without q, and needs no correction', () => {
-    expect(parse('')).toEqual({ q: null, page: 1, corrected: null })
+    expect(parse('')).toEqual({ q: null, page: 1, channels: [], corrected: null })
   })
 
   it.each(['q=', 'q=%20%20', 'q=%09'])('drops an empty or blank q in %s', (s) => {
@@ -77,7 +79,7 @@ describe('parseSearchParams', () => {
   })
 
   it('reads a valid q and page', () => {
-    expect(parse('q=cats&page=3')).toEqual({ q: 'cats', page: 3, corrected: null })
+    expect(parse('q=cats&page=3')).toEqual({ q: 'cats', page: 3, channels: [], corrected: null })
   })
 
   it('trims q and asks for the URL to be corrected', () => {
@@ -129,6 +131,63 @@ describe('parseSearchParams', () => {
 
   it('rewrites a duplicated q to a single q in the corrected URL', () => {
     expect(parse('q=one&q=two').corrected?.getAll('q')).toEqual(['one'])
+  })
+})
+
+const A = 'UC' + 'a'.repeat(22)
+const B = 'UC' + 'b'.repeat(22)
+
+describe('parseSearchParams channels (#467)', () => {
+  const parse = (s: string) => parseSearchParams(new URLSearchParams(s))
+
+  it('reads repeated channels in URL order and needs no correction', () => {
+    expect(parse(`q=x&channel=${B}&channel=${A}&page=2`)).toEqual({
+      q: 'x',
+      page: 2,
+      channels: [B, A],
+      corrected: null,
+    })
+  })
+
+  it.each([
+    ['malformed', 'channel=nope'],
+    ['empty', 'channel='],
+    ['lower-case', `channel=uc${'a'.repeat(22)}`],
+    ['23 characters', `channel=UC${'a'.repeat(23)}`],
+    ['duplicate', `channel=${A}&channel=${A}`],
+    ['one bad of two', `channel=${A}&channel=bad`],
+  ])('drops the whole channel key for a %s value and keeps q and page', (_name, s) => {
+    const r = parse(`q=x&page=2&${s}`)
+    expect(r.channels).toEqual([])
+    expect(r.q).toBe('x')
+    expect(r.page).toBe(2)
+    expect(r.corrected?.has('channel')).toBe(false)
+    expect(r.corrected?.get('q')).toBe('x')
+    expect(r.corrected?.get('page')).toBe('2')
+  })
+
+  it('accepts exactly MAX_CHANNELS and drops one more', () => {
+    const ids = (n: number) =>
+      Array.from({ length: n }, (_, i) => `channel=UC${String(i).padStart(22, '0')}`).join('&')
+    expect(parse(ids(MAX_CHANNELS)).channels).toHaveLength(MAX_CHANNELS)
+    const over = parse(ids(MAX_CHANNELS + 1))
+    expect(over.channels).toEqual([])
+    expect(over.corrected?.has('channel')).toBe(false)
+  })
+
+  it('writes q, then each channel, then page, and no page 1', () => {
+    expect(searchHref('x', 1, [A, B])).toBe(`q=x&channel=${A}&channel=${B}`)
+    expect(searchHref('x', 3, [A])).toBe(`q=x&channel=${A}&page=3`)
+    expect(searchHref(null, 3, [A])).toBe(`channel=${A}`)
+    expect(searchHref(null, 1)).toBe('')
+  })
+
+  it('sends channel as repeated keys, not brackets or commas', () => {
+    expect(searchQuery('x', 1, [A, B]).channel).toEqual([A, B])
+    expect(searchQuery('x', 1)).not.toHaveProperty('channel')
+    const p = buildSearchRequest('x', 1, [A, B])
+    expect(p.getAll('channel')).toEqual([A, B])
+    expect(p.toString()).toBe(`q=x&limit=20&offset=0&channel=${A}&channel=${B}`)
   })
 })
 

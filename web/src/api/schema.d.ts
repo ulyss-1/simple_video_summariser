@@ -2842,6 +2842,8 @@ export interface operations {
                 q: string;
                 offset?: number;
                 limit?: number;
+                /** @description Repeated; OR-ed. Unique canonical channel IDs, at most MAX_CHANNEL_FILTER. */
+                channel?: string[] | null;
             };
             header?: never;
             path?: never;

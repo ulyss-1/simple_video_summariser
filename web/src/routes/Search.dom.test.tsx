@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, within } from '@testing-library/react'
 import { setupUser } from '../test/user'
 import { createMemoryRouter, RouterProvider } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api'
 import { Search } from './Search'
 
@@ -86,7 +86,7 @@ async function mount(entry = '/search') {
   return router
 }
 
-const input = () => screen.getByLabelText(/search/i) as HTMLInputElement
+const input = () => screen.getByLabelText('Search transcripts') as HTMLInputElement
 const live = () => document.querySelector('[aria-live="polite"]') as HTMLElement
 const last = () => requests[requests.length - 1] as URL
 
@@ -548,7 +548,7 @@ describe('a result', () => {
       stubFetch(() => page([channelHit()]))
       await mount('/search?q=acme')
       const item = screen.getByRole('listitem')
-      const channel = item.querySelector('.muted span')
+      const channel = item.querySelector('.muted a')
       expect(channel?.textContent).toBe('Acme Labs')
       expect(channel?.querySelector('mark')?.textContent).toBe('Acme')
       expect(item.querySelector('.search__matched')?.textContent).toBe('Matched in: Channel')
@@ -613,7 +613,7 @@ describe('a result', () => {
     expect(document.querySelectorAll('mark')).toHaveLength(1)
     expect(document.querySelector('mark')?.textContent).toBe('<b>fake</b>')
     expect(screen.getByRole('link', { name: evil })).toBeTruthy()
-    expect(screen.getByText('<b>fake</b>', { selector: 'span, small, p' })).toBeTruthy()
+    expect(screen.getByText('<b>fake</b>', { selector: 'a, span, small, p' })).toBeTruthy()
   })
 
   it('never echoes the query as markup', async () => {
@@ -627,7 +627,8 @@ describe('a result', () => {
   it('renders no timestamp link for an excerpt with start_sec: null', async () => {
     stubFetch(() => page([hit(1)]))
     await mount('/search?q=a')
-    expect(screen.getAllByRole('link')).toHaveLength(1)
+    // The title link and the channel link; no timestamp link.
+    expect(screen.getAllByRole('link')).toHaveLength(2)
     expect(document.querySelector('time')).toBeNull()
   })
 
@@ -912,8 +913,300 @@ describe('accessibility', () => {
   it('has a labelled input, a polite live region and mark elements for matches', async () => {
     stubFetch(() => page([hit(1, { excerpts: [{ spans: [{ text: 'hit', match: true }], start_sec: null }] })]))
     await mount('/search?q=hit')
-    expect(screen.getByLabelText(/search/i)).toBe(input())
+    expect(screen.getByLabelText('Search transcripts')).toBe(input())
     expect(live()).not.toBeNull()
     expect(document.querySelector('mark')?.textContent).toBe('hit')
+  })
+})
+
+// ---- search inside a channel (#467) -----------------------------------------------
+
+const A = 'UC' + 'a'.repeat(22)
+const B = 'UC' + 'b'.repeat(22)
+const UNKNOWN = 'UC' + 'z'.repeat(22)
+
+function channelItem(id: string, title: string | null) {
+  return {
+    channel_id: id,
+    title,
+    youtube_title: title,
+    custom_title: null,
+    active: true,
+    added_at: '2026-09-01T23:30:00Z',
+    video_count: 3,
+    decoded_count: 2,
+    has_logo: false,
+    youtube_video_count: null,
+    youtube_checked_at: null,
+  }
+}
+
+const CHANNELS = {
+  items: [channelItem(A, 'Acme Labs'), channelItem(B, 'Initech')],
+  total: 2,
+  offset: 0,
+  limit: 200,
+}
+
+const searchRequests = () => requests.filter((u) => u.pathname.endsWith('/search'))
+const lastSearch = () => searchRequests()[searchRequests().length - 1] as URL
+
+/** `/channels` answers the list; `/search` answers `respond`. */
+function stubChannels(respond: (u: URL) => Reply, channelsReply: () => Reply = () => CHANNELS as never) {
+  stubFetch((u) => (u.pathname.endsWith('/channels') ? channelsReply() : respond(u)))
+}
+
+const chipGroup = () => screen.getByRole('group', { name: 'Active filters' })
+
+describe('the channel filter (#467)', () => {
+  it('requests GET /search with the channel and shows its display name in a chip', async () => {
+    stubChannels(() => page([hit(1)]))
+    await mount(`/search?q=x&channel=${A}`)
+    expect(lastSearch().searchParams.getAll('channel')).toEqual([A])
+    expect(chipGroup().textContent).toContain('Channel: Acme Labs')
+    expect(
+      within(chipGroup()).getByRole('button', { name: 'Remove channel filter: Acme Labs' }),
+    ).toBeTruthy()
+    expect(lastSearch().search).toContain(`channel=${A}`)
+  })
+
+  it('shows the channel ID before /channels resolves and when the ID is not in the list', async () => {
+    const list = deferred()
+    stubChannels(
+      () => page([hit(1)]),
+      () => list.promise,
+    )
+    await mount(`/search?q=x&channel=${UNKNOWN}&channel=${A}`)
+    expect(chipGroup().textContent).toContain(`Channel: ${UNKNOWN}`)
+    expect(chipGroup().textContent).toContain(`Channel: ${A}`)
+    list.resolve(json(CHANNELS))
+    await settle()
+    expect(chipGroup().textContent).toContain(`Channel: ${UNKNOWN}`)
+    expect(chipGroup().textContent).toContain('Channel: Acme Labs')
+    expect(within(chipGroup()).getAllByRole('button')).toHaveLength(2)
+  })
+
+  it('shows an unnamed channel (null title) by its ID', async () => {
+    stubChannels(
+      () => page([hit(1)]),
+      () => ({ ...CHANNELS, items: [channelItem(A, null)] }) as never,
+    )
+    await mount(`/search?q=x&channel=${A}`)
+    expect(chipGroup().textContent).toContain(`Channel: ${A}`)
+  })
+
+  it('drops a bad channel from the URL with replace and runs the unfiltered search', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount('/search?q=x&channel=bad')
+    expect(router.state.location.search).toBe('?q=x')
+    expect(router.state.historyAction).toBe('REPLACE')
+    expect(searchRequests().every((u) => !u.searchParams.has('channel'))).toBe(true)
+    expect(screen.queryByRole('group', { name: 'Active filters' })).toBeNull()
+  })
+
+  it('makes no /channels request when no channel is set', async () => {
+    stubChannels(() => page([hit(1)]))
+    await mount('/search?q=x')
+    expect(requests.some((u) => u.pathname.endsWith('/channels'))).toBe(false)
+  })
+
+  it('with no query shows the chip and the idle text, requests nothing, and submits the channel', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount(`/search?channel=${A}`)
+    expect(searchRequests()).toHaveLength(0)
+    expect(chipGroup().textContent).toContain('Acme Labs')
+    expect(screen.getByText('Search what was said in processed videos')).toBeTruthy()
+    await submit('cats')
+    expect(router.state.location.search).toBe(`?q=cats&channel=${A}`)
+    expect(lastSearch().searchParams.getAll('channel')).toEqual([A])
+  })
+
+  it('a submit keeps the channels; an empty box leaves ?channel= only', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount(`/search?q=x&channel=${A}&channel=${B}&page=2`)
+    await submit('cats')
+    expect(router.state.location.search).toBe(`?q=cats&channel=${A}&channel=${B}`)
+    await user().clear(input())
+    await user().keyboard('{Enter}')
+    await settle()
+    expect(router.state.location.search).toBe(`?channel=${A}&channel=${B}`)
+  })
+
+  it('Previous and Next keep the channels', async () => {
+    stubChannels((u) => page(hits(1, 20), true, Number(u.searchParams.get('offset'))))
+    const router = await mount(`/search?q=x&channel=${A}`)
+    await user().click(screen.getByRole('button', { name: 'Next' }))
+    await settle()
+    expect(router.state.location.search).toBe(`?q=x&channel=${A}&page=2`)
+    expect(lastSearch().searchParams.getAll('channel')).toEqual([A])
+    await user().click(screen.getByRole('button', { name: 'Previous' }))
+    await settle()
+    expect(router.state.location.search).toBe(`?q=x&channel=${A}`)
+  })
+
+  it('a late response for the unfiltered query never fills the filtered view', async () => {
+    const unfiltered = deferred()
+    stubChannels((u) =>
+      u.searchParams.has('channel') ? page([hit(2, { title: 'FILTERED' })]) : unfiltered.promise,
+    )
+    const router = await mount('/search?q=x')
+    await act(async () => {
+      await router.navigate(`/search?q=x&channel=${A}`)
+    })
+    await settle()
+    unfiltered.resolve(json(page([hit(1, { title: 'UNFILTERED' })])))
+    await settle()
+    expect(screen.queryByText('UNFILTERED')).toBeNull()
+    expect(screen.getByText('FILTERED')).toBeTruthy()
+  })
+
+  it('keeps the fixed 422 text without Retry', async () => {
+    stubChannels(() => json({ detail: 'x' }, 422))
+    await mount(`/search?q=x&channel=${A}`)
+    expect(live().textContent).toBe('This search could not be run. Try shorter or different words.')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('an empty filtered result says where, and Search all channels removes the filter', async () => {
+    stubChannels((u) => (u.searchParams.has('channel') ? page([]) : page([hit(1)])))
+    const router = await mount(`/search?q=x&channel=${A}`)
+    expect(live().textContent).toBe('No matches in Acme Labs')
+    expect(screen.getByText(/Common words/)).toBeTruthy()
+    await user().click(screen.getByRole('button', { name: 'Search all channels' }))
+    await settle()
+    expect(router.state.location.search).toBe('?q=x')
+    expect(screen.getByRole('link', { name: 'Title 1' })).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Active filters' })).toBeNull()
+  })
+
+  it('an empty unknown channel shows its ID in the empty state', async () => {
+    stubChannels(() => page([]))
+    await mount(`/search?q=x&channel=${UNKNOWN}`)
+    expect(live().textContent).toBe(`No matches in ${UNKNOWN}`)
+  })
+
+  it('past the end keeps the channels in the Go to page 1 link', async () => {
+    stubChannels(() => page([], false, 20))
+    await mount(`/search?q=cats&channel=${A}&page=2`)
+    expect(screen.getByRole('link', { name: 'Go to page 1' }).getAttribute('href')).toBe(
+      `/search?q=cats&channel=${A}`,
+    )
+  })
+})
+
+describe('the channel link and the chip removal (#467)', () => {
+  it('every result with a channel links its name to the search limited to it, marks inside', async () => {
+    stubChannels(() =>
+      page([
+        hit(1, {
+          matched_in: ['channel'],
+          channel_title: 'Acme Labs',
+          channel_match: [
+            { text: 'Acme', match: true },
+            { text: ' Labs', match: false },
+          ],
+        }),
+        hit(2, { channel_id: null, channel_title: null }),
+        hit(3, { channel_id: B, channel_title: null }),
+      ]),
+    )
+    await mount('/search?q=a+b&page=1')
+    const [one, two, three] = screen.getAllByRole('listitem')
+    const link = within(one as HTMLElement).getByRole('link', { name: 'Acme Labs, search only in this channel' })
+    expect(link.getAttribute('href')).toBe(`/search?q=a+b&channel=${A}`)
+    expect(link.querySelector('mark')?.textContent).toBe('Acme')
+    expect(link.textContent).toBe('Acme Labs')
+    expect(within(two as HTMLElement).queryByRole('link', { name: /search only/ })).toBeNull()
+    expect((two as HTMLElement).textContent).toContain('Unknown channel')
+    // A channel without a title is shown, and linked, by its ID.
+    expect(
+      within(three as HTMLElement).getByRole('link', { name: `${B}, search only in this channel` }),
+    ).toBeTruthy()
+  })
+
+  it('clicking replaces the filter with that one channel and resets the page', async () => {
+    stubChannels(() => page([hit(1)], false, 20))
+    const router = await mount(`/search?q=x&channel=${B}&channel=${UNKNOWN}&page=2`)
+    await user().click(screen.getByRole('link', { name: 'Chan A, search only in this channel' }))
+    await settle()
+    expect(router.state.location.search).toBe(`?q=x&channel=${A}`)
+    expect(lastSearch().searchParams.getAll('channel')).toEqual([A])
+  })
+
+  it('Remove channel filter removes only its channel, resets the page, keeps q and focuses Results', async () => {
+    stubChannels(() => page([hit(1)], false, 20))
+    const router = await mount(`/search?q=x&channel=${A}&channel=${B}&page=2`)
+    await user().click(screen.getByRole('button', { name: 'Remove channel filter: Acme Labs' }))
+    await settle()
+    expect(router.state.location.search).toBe(`?q=x&channel=${B}`)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Results' }))
+    expect(within(chipGroup()).getAllByRole('button')).toHaveLength(1)
+  })
+
+  it('removing the last channel with no query focuses the search box', async () => {
+    stubChannels(() => page([]))
+    const router = await mount(`/search?channel=${A}`)
+    await user().click(screen.getByRole('button', { name: 'Remove channel filter: Acme Labs' }))
+    await settle()
+    expect(router.state.location.search).toBe('')
+    expect(document.activeElement).toBe(input())
+  })
+
+  it('works from the keyboard with Enter and Space', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount(`/search?q=x&channel=${A}&channel=${B}`)
+    const remove = screen.getByRole('button', { name: 'Remove channel filter: Acme Labs' })
+    await act(async () => remove.focus())
+    await user().keyboard('{Enter}')
+    await settle()
+    expect(router.state.location.search).toBe(`?q=x&channel=${B}`)
+    const next = screen.getByRole('button', { name: 'Remove channel filter: Initech' })
+    await act(async () => next.focus())
+    await user().keyboard(' ')
+    await settle()
+    expect(router.state.location.search).toBe('?q=x')
+  })
+})
+
+describe('scroll position (#460) with the channel filter', () => {
+  let scrollIntoView: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView as never
+  })
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+  })
+
+  it('the channel link keeps the scroll position, then shows the top of the new list', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount('/search?q=x')
+    await user().click(screen.getByRole('link', { name: 'Chan A, search only in this channel' }))
+    await settle()
+    expect(router.state.preventScrollReset).toBe(true)
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView.mock.instances[0]).toBe(screen.getByRole('heading', { name: 'Results' }))
+  })
+
+  it('chip removal and submit keep the scroll position and do not scroll a list into view', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount(`/search?q=x&channel=${A}`)
+    await user().click(screen.getByRole('button', { name: 'Remove channel filter: Acme Labs' }))
+    await settle()
+    expect(router.state.location.search).toBe('?q=x')
+    expect(router.state.preventScrollReset).toBe(true)
+    await submit('other')
+    expect(router.state.location.search).toBe('?q=other')
+    expect(router.state.preventScrollReset).toBe(true)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('Next keeps the scroll position', async () => {
+    stubChannels(() => page(hits(1, 20), true))
+    const router = await mount(`/search?q=x&channel=${A}`)
+    await user().click(screen.getByRole('button', { name: 'Next' }))
+    await settle()
+    expect(router.state.preventScrollReset).toBe(true)
   })
 })
