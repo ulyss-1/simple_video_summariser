@@ -2683,7 +2683,7 @@ production):
 - runs the Vite dev server instead of nginx, proxying `/api` to `api:8000`,
   giving hot module reload
 - publishes Postgres on `127.0.0.1:5432` for direct `psql` access
-- sets `WHISPER_MODEL=tiny` so local iteration doesn't take hours
+- sets `WHISPER_MODEL=tiny` on `transcriber` and `api` (the api's rtf history and estimates look up the transcriber's model, #475) so local iteration doesn't take hours
 
 Decided in #59, beyond the list above:
 

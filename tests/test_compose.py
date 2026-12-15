@@ -879,8 +879,12 @@ def test_overlay_db_publish_and_network_are_unchanged_from_7() -> None:
 
 
 def test_overlay_transcriber_whisper_model_defaults_to_tiny() -> None:
-    assert "      WHISPER_MODEL: ${WHISPER_MODEL:-tiny}" in _override_block(
-        "transcriber"
+    for service in ("transcriber", "api"):
+        assert "      WHISPER_MODEL: ${WHISPER_MODEL:-tiny}" in _override_block(
+            service
+        ), service
+    assert "WHISPER_COMPUTE" not in "\n".join(
+        _code_lines(COMPOSE_OVERRIDE_YML.read_text())
     )
     assert "tiny.en" not in "\n".join(_code_lines(COMPOSE_OVERRIDE_YML.read_text()))
     assert "WHISPER_MODEL: ${WHISPER_MODEL:-large-v3}" in _block("transcriber")
@@ -891,7 +895,8 @@ def test_overlay_only_new_environment_values_are_whisper_model_and_proxy() -> No
     keys = re.findall(
         r"^\s+([A-Z][A-Z0-9_]+):", "\n".join(_code_lines(text)), re.MULTILINE
     )
-    assert sorted(keys) == ["API_PROXY_TARGET", "WHISPER_MODEL"]
+    # WHISPER_MODEL is set on both transcriber and api (#475).
+    assert sorted(keys) == ["API_PROXY_TARGET", "WHISPER_MODEL", "WHISPER_MODEL"]
     for secret in ("ANTHROPIC", "SUMMARIZER", "PASSWORD", "POSTGRES"):
         assert secret not in "\n".join(_code_lines(text))
 

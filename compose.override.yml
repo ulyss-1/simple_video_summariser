@@ -51,8 +51,10 @@
 #     127.0.0.1:5173. The compose.yml `build:` is removed (`!reset`) so
 #     `docker compose build` cannot build the nginx image and tag it
 #     node:24-alpine, and the 8080 publish is replaced (`!override`).
-#   - transcriber: WHISPER_MODEL defaults to `tiny` (not `tiny.en`: episodes
-#     can be non-English) so local iteration does not take hours.
+#   - transcriber, api: WHISPER_MODEL defaults to `tiny` (not `tiny.en`:
+#     episodes can be non-English) so local iteration does not take hours. The
+#     api needs the same value: its real-time-factor history and progress
+#     estimates look up the model the transcriber runs (#433, #475).
 #   - db: published on 127.0.0.1:5432 for `psql` and the host venv's `alembic`.
 #
 # `db` lives on `internal` only in compose.yml (architecture.md 11.4 -
@@ -67,7 +69,7 @@
 # path - never sees this network or the port publish.
 #
 # No secrets and no keys here. The only new environment values are
-# WHISPER_MODEL on `transcriber` and API_PROXY_TARGET on `web`.
+# WHISPER_MODEL on `transcriber` and `api` and API_PROXY_TARGET on `web`.
 
 services:
   db:
@@ -80,6 +82,10 @@ services:
       - ./migrations:/app/migrations:ro
 
   api:
+    environment:
+      # Must equal the transcriber's value below (#475): the api looks up the
+      # rtf history of the model the transcriber actually runs.
+      WHISPER_MODEL: ${WHISPER_MODEL:-tiny}
     # Replaces the compose.yml command (a string is replaced, not merged).
     command: uvicorn services.api.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/common --reload-dir /app/adapters --reload-dir /app/services
     volumes:

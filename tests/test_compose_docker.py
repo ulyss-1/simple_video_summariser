@@ -47,6 +47,7 @@ def _run(
 # Variables a developer's shell may carry that change what `config` resolves to.
 _HERMETIC_UNSET = (
     "WHISPER_MODEL",
+    "WHISPER_COMPUTE",
     "COMPOSE_FILE",
     "COMPOSE_PROFILES",
     "COMPOSE_PATH_SEPARATOR",
@@ -499,6 +500,42 @@ def test_dev_config_whisper_model_defaults_to_tiny_and_follows_the_variable(
     assert _env_of(base["transcriber"])["WHISPER_MODEL"] == "base"
 
 
+@pytest.mark.parametrize(
+    ("env", "model", "compute"),
+    [
+        ({}, "tiny", "int8"),
+        ({"WHISPER_MODEL": "base"}, "base", "int8"),
+        ({"WHISPER_MODEL": ""}, "tiny", "int8"),
+        ({"WHISPER_COMPUTE": "float32"}, "tiny", "float32"),
+    ],
+    ids=["unset", "model-base", "model-empty", "compute-float32"],
+)
+@pytest.mark.parametrize("anthropic", [False, True], ids=["dev", "dev+anthropic"])
+def test_api_and_transcriber_resolve_the_same_whisper_settings_in_dev(
+    compose_config: ConfigResolver,
+    anthropic_key_file: Path,
+    env: dict[str, str],
+    model: str,
+    compute: str,
+    anthropic: bool,
+) -> None:
+    if anthropic:
+        result = compose_config(
+            ANTHROPIC_DEV,
+            env={
+                **env,
+                "ANTHROPIC_API_KEY": "environment-sentinel-key",
+                "ANTHROPIC_API_KEY_FILE": str(anthropic_key_file),
+            },
+        )
+        services = _services(result)
+    else:
+        services = _dev(compose_config, **env)
+    api, transcriber = _env_of(services["api"]), _env_of(services["transcriber"])
+    for key, expected in (("WHISPER_MODEL", model), ("WHISPER_COMPUTE", compute)):
+        assert api[key] == transcriber[key] == expected, key
+
+
 def test_dev_config_adds_no_secrets_or_new_env_keys(
     compose_config: ConfigResolver
 ) -> None:
@@ -602,7 +639,9 @@ def test_prod_config_has_none_of_the_dev_overlay(
     assert "5432" not in raw.replace("db:5432", "")
     for svc in services.values():
         assert not _binds(svc)
-    assert _env_of(services["transcriber"])["WHISPER_MODEL"] == "large-v3"
+    for name in ("api", "transcriber"):
+        assert _env_of(services[name])["WHISPER_MODEL"] == "large-v3", name
+        assert _env_of(services[name])["WHISPER_COMPUTE"] == "int8", name
     web = services["web"]
     assert web["image"] == "ytdigest-web:latest"
     assert "build" in web
