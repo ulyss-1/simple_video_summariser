@@ -143,3 +143,104 @@ describe("list controls keep the scroll position (#460)", () => {
     }
   });
 });
+
+// #477: Search paging and submit follow the same rule as the Library.
+describe("Search paging and submit show the top of the list (#477)", () => {
+  const scrollIntoView = vi.fn();
+  const hit = (n: number) => ({
+    video_id: `v${String(n).padStart(10, "0")}`,
+    title: `Hit ${n}`,
+    channel_id: UC,
+    channel_title: "Chan A",
+    published_at: "2026-09-01T12:00:00Z",
+    duration_sec: 60,
+    unavailable: null,
+    transcript_source: "whisper",
+    matched_in: ["transcript"],
+    channel_match: null,
+    excerpts: [],
+  });
+
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    Element.prototype.scrollIntoView = scrollIntoView as never;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = new URL(String(input), "http://localhost");
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        return Promise.resolve(
+          json({
+            results: Array.from({ length: 20 }, (_, i) => hit(offset + i + 1)),
+            limit: 20,
+            offset,
+            has_more: true,
+          }),
+        );
+      }),
+    );
+  });
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  const heading = () => screen.getByRole("heading", { name: "Results" });
+  const expectOnceOnHeading = () => {
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.instances[0]).toBe(heading());
+    expect(toTop()).toHaveLength(0);
+  };
+  const submitQuery = async (value: string) => {
+    await act(async () => {
+      fireEvent.change(screen.getByRole("searchbox"), {
+        target: { value },
+      });
+    });
+    await act(async () => {
+      fireEvent.submit(screen.getByRole("search"));
+    });
+  };
+
+  it("Next scrolls once to the Results heading, not the page top, and Back does not scroll again", async () => {
+    const router = await mount("/search?q=x");
+    await screen.findByRole("link", { name: "Hit 1" });
+    scrollTo.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    expect(router.state.location.search).toContain("page=2");
+    expectOnceOnHeading();
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(router.state.location.search).not.toContain("page=2");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it("a submit from a query scrolls once to the Results heading", async () => {
+    const router = await mount("/search?q=a");
+    await screen.findByRole("link", { name: "Hit 1" });
+    scrollTo.mockClear();
+    await submitQuery("b");
+    expect(router.state.location.search).toBe("?q=b");
+    expectOnceOnHeading();
+  });
+
+  it("the first submit from idle scrolls once to the heading that the submit mounts", async () => {
+    const router = await mount("/search");
+    scrollTo.mockClear();
+    await submitQuery("b");
+    expect(router.state.location.search).toBe("?q=b");
+    await screen.findByRole("link", { name: "Hit 1" });
+    expectOnceOnHeading();
+  });
+
+  it("an unchanged submit scrolls nothing", async () => {
+    await mount("/search?q=a");
+    await screen.findByRole("link", { name: "Hit 1" });
+    scrollTo.mockClear();
+    await submitQuery("a");
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(toTop()).toHaveLength(0);
+  });
+});
