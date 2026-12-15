@@ -142,7 +142,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 - **Responsive:** no CSS width media queries. Every table of the SPA has a narrow layout: Ops jobs (below 1152 px), and,
   below 640 px, Recently deleted, the Ops queue depth, Ops channels needing attention, Compare, the Library, the channel
   catalog and the playlist import (#466). Re-measured in #466 item 7: no table region scrolls sideways at 360 or 320 px,
-  or, for realistic titles, at 1024 px (Ops jobs excepted, #465; see the known limits below). Recently deleted and the Ops queue depth (#466) are lists of cards below 640 px, chosen by
+  or 1024 px (Ops jobs excepted, #465; see the known limits below). Recently deleted and the Ops queue depth (#466) are lists of cards below 640 px, chosen by
   `useMediaQuery(NARROW_LAYOUT_QUERY, true)` with `NARROW_LAYOUT_QUERY = '(min-width: 640px)'` exported
   from `lib/useMediaQuery.ts`, the one place that literal is written (a source-scan test pins it; the
   other tables of #466 import it as they get their cards; the queue depth has one card per kind, a heading and a `<dl>` pending, running, done, dead, so `dead` is on screen at 360 and 320 px; its region keeps the label "Queue depth by kind" and loses `tabIndex` because nothing scrolls). Ops jobs (#462, #465): below 1152 px it is a list of cards, chosen in JavaScript by
@@ -171,9 +171,8 @@ In print (`@media print`), links take the text colour and lose their underline.
   its region by 29 to 35 px at exactly 640 px when a row has a failed status with the longest `error_class`
   (`LLM_INVALID_OUTPUT`), because its Channel and Status columns break between words only; the scroll is gone from about 700 px.
   Neither is a phone width, and the region is labelled and has `tabIndex={0}`, so a keyboard can scroll it.
-  An unbroken very long title (60 characters with no spaces) still makes the wide catalog and playlist tables scroll
-  their region: catalog 402 px at 640, 274 at 768, 18 at 1024, 0 at 1280; playlist import 190 / 62 / 0 / 0 at 640 / 768 / 1024 / 1280.
-  The cards below 640 px wrap it, and realistic titles never scroll those tables from 768 px up (follow-up of #466).
+  The Title cell of the catalog and playlist tables breaks anywhere (`overflow-wrap: anywhere`, as the cards do), so an unbroken
+  60-character title wraps and does not scroll those tables at 640, 768 or 1024 px (#496); Published, Status and Description keep their rules.
   The scrolling option lists of the filter panels (`ChannelCheckboxes`) are lists, not tables, and scroll vertically only.
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
