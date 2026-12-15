@@ -997,15 +997,17 @@ mark {
   margin: 0;
 }
 
-/* Ten columns need more room than the shared .table minimum before they scroll;
- * headers stay on one line so a narrow column never breaks "State" mid-word. */
+/* The table is used from 1152 px (72rem = --content-width, #465), so its floor is
+ * the widest region there can be: from 1184 px up it does not scroll sideways. Headers
+ * and Kind stay on one line so a narrow column never breaks "State" mid-word; the
+ * State badge is one line, its note wraps (below). */
 .ops__jobs {
-  min-width: 80rem;
+  min-width: 72rem;
 }
 
 .ops__jobs th,
 .ops__jobs td:nth-child(3),
-.ops__jobs td:nth-child(4) {
+.ops__jobs td:nth-child(4) .badge {
   overflow-wrap: normal;
   white-space: nowrap;
 }
@@ -1047,7 +1049,7 @@ mark {
   margin: var(--space-sm) 0;
 }
 
-/* Jobs below 640 px (#462): one card per job instead of a ten-column table. The
+/* Jobs below 1152 px (#462, #465): one card per job instead of a ten-column table. The
  * breakpoint is the JS one (useMediaQuery in Ops.tsx); the card list is rendered
  * only then, so nothing here hides anything. Each fact is a label over its value. */
 .ops__cards {

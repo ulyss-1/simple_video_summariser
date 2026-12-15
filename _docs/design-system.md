@@ -140,11 +140,13 @@ In print (`@media print`), links take the text colour and lose their underline.
 - **Layout:** normal document flow. The only sized element is the player
   (100% wide, 16:9). There is no max width, so lines run the full window width.
 - **Responsive:** no CSS width media queries. Ops jobs is the one table with a
-  narrow layout (#462): below 640 px it is a list of cards, chosen in JavaScript by
-  `useMediaQuery('(min-width: 640px)', true)` (`lib/useMediaQuery.ts`, `window.matchMedia`
-  through `useSyncExternalStore`; without `matchMedia` it returns the table, as in jsdom).
-  Compare and the other wide tables still scroll inside their region and can overflow a
-  phone (#465, #466).
+  narrow layout (#462, #465): below 1152 px it is a list of cards, chosen in JavaScript by
+  `useMediaQuery(WIDE_QUERY, true)` with `WIDE_QUERY = '(min-width: 1152px)'` exported from
+  `lib/ops.ts` (`lib/useMediaQuery.ts`, `window.matchMedia` through `useSyncExternalStore`;
+  without `matchMedia` it returns the table, as in jsdom). 1152 px is `--content-width`
+  (72rem), the width where the page column stops growing; the query string is the single
+  literal, there is no CSS media query. Compare and the other wide tables still scroll inside
+  their region and can overflow a phone (#466).
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
 
@@ -172,7 +174,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `NotFound` / `VideoNotFound` | `NotFound.tsx`, `VideoDetail.tsx`, `Compare.tsx`, `Transcript.tsx` | Four variants (§10) |
 | `SearchForm`, `ResultItem`, `TimestampLink` | `Search.tsx` | `TimestampLink` is a `<Link aria-label="Open at M:SS"><time>`, the link form of a timestamp for pages with no player (#129 will take it over) |
 | `Picker`, `Notices`, `SideBySide`, `Aligned`, `Details` | `Compare.tsx` | Two-column comparison tables |
-| `Filters`, `JobsList`, `JobItem` | `Ops.tsx` | Filter selects; the jobs region. `JobsList` holds per-job state (confirmations, expanded error, request in flight) and picks the layout; `JobItem` is a `<tr>` (640 px and up) or an `<li>` card (below), with the inline retry / cancel confirmations and the error disclosure in the same place in both (#462) |
+| `Filters`, `JobsList`, `JobItem` | `Ops.tsx` | Filter selects; the jobs region. `JobsList` holds per-job state (confirmations, expanded error, request in flight) and picks the layout; `JobItem` is a `<tr>` (1152 px and up) or an `<li>` card (below), with the inline retry / cancel confirmations and the error disclosure in the same place in both (#462) |
 | `JobProgress` | `components/JobProgress.tsx` | Ops "Progress" column and the video page (#245). Transcribe jobs only: running shows `NN%`, a native `<progress>`, "Elapsed …" and "about N min left" (plus "(rough)" when the estimate rests on the default RTF); pending shows "estimated about N min"; every other kind and state renders nothing. If `updated_at` is 90 s old or more while running, the ETA is replaced by `<strong role="status">no update for N min</strong>` (bold text: no warning colour exists until #124) |
 | `Segments` | `Transcript.tsx` | Numbered `<ol start>` of segments with pagination |
 
@@ -306,8 +308,8 @@ job #12 (transcribe) for {video}? A transcription can take hours of CPU.") with
 back to "Retry" on Cancel. Both are `disabled` while the request runs. The
 outcome is announced in an `aria-live="polite"` span in the row, or in a
 section-level live region if the row has disappeared. In the Ops card layout
-(below 640 px, #462) the confirmation sits in the card's Actions item, same texts and focus;
-the state is kept above the layout, so crossing 640 px does not close it.
+(below 1152 px, #462, #465) the confirmation sits in the card's Actions item, same texts and focus;
+the state is kept above the layout, so crossing 1152 px does not close it.
 
 #### Cancel processing on the video page (#300)
 
@@ -699,7 +701,7 @@ Not design decisions, just drift to fix or settle when styling lands:
   own test. architecture.md §9 names `ClaimList.tsx`, but the file is
   `components/ClaimItem.tsx`.
 - **Wide tables** (Compare and the others) have no narrow-screen layout; they scroll
-  sideways inside their own region. Ops jobs is the exception (#462): below 640 px it
+  sideways inside their own region. Ops jobs is the exception (#462, #465): below 1152 px it
   renders no table but a `role="region"` `aria-label="Jobs list"` holding a `<ul>` of `<li>` cards (no
   `tabIndex`, since it does not scroll). A card starts with the video link and `Job #id`, then a
   `<dl>` whose `<dt>` are the old column headers, in this order: State, Actions, Kind, Progress,
@@ -708,7 +710,10 @@ Not design decisions, just drift to fix or settle when styling lands:
   (list reset), `ops__job` (card padding and divider), `ops__job-head` (title line, 44 px link),
   `ops__facts` / `ops__fact` (label over value, `<dt>` in `--color-muted`), and `.ops__job .btn`,
   `.ops__confirm`, `pre` rules that repeat the table's nowrap buttons and wrapping confirmation.
-  From 640 px up the table is unchanged. Ops jobs columns, in order: Job, Video,
+  From 1152 px up the table is used: `.ops__jobs` has `min-width: 72rem` (the widest region
+  there is, so it does not scroll sideways from 1184 px up), the State badge stays on one
+  line and the cancel-requested note in that cell wraps, so Actions stays well inside the
+  region. Ops jobs columns, in order: Job, Video,
   Kind, State, Progress, Attempts, Error class, Time, Actions, Last error
   (Actions before the long error text, #461).
 - **Buttons in table cells:** a button whose label is a short verb (Retry,
@@ -872,7 +877,7 @@ Coloured text on the tints fails WCAG AA (amber on its tint is about 2:1, green 
 
 ### Responsive behavior
 
-- **Tables on mobile:** stack columns vertically at `<640px`, or scroll horizontally with `overflow-x: auto`
+- **Tables on mobile:** stack columns vertically on narrow screens (Ops jobs: below 1152 px, a JavaScript query, see Responsive), or scroll horizontally with `overflow-x: auto`
 - **Player on Transcript:** full-width at top, `16:9` aspect ratio (inline style already set)
 - **No horizontal scroll** at 360px or at 200% zoom on 1280px
 

@@ -2,8 +2,10 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures/offline.ts";
 
 // #461: on the Ops jobs table, short verb buttons keep one line and Actions
-// comes before Last error. #462: below 640 px each job is a stacked card, so
-// Retry and Cancel processing are on screen without sideways scroll.
+// comes before Last error. #462: below 1152 px each job is a stacked card, so
+// Retry and Cancel processing are on screen without sideways scroll. #465: the
+// breakpoint is 1152 px (the page column width) and, with the worst-case fixture,
+// Actions is inside the jobs region at every width from 360 px up.
 // Offline: /api/** is stubbed with page.route.
 const LONG_ERROR = Array.from(
   { length: 6 },
@@ -134,8 +136,122 @@ async function expectTapTargets(scope: Locator) {
     .toEqual([]);
 }
 
+/** The worst case for the Actions column: long title and error class, progress, an overdue cancel, an estimate. */
+const WORST_CASE = [
+  job(1, {
+    video_title:
+      "A very long video title that goes on and on to push the Video column wide",
+    error_class: "SOME_VERY_LONG_ERROR_CLASS_NAME_FROM_A_TOOL",
+    last_error: LONG_ERROR,
+  }),
+  job(2, {
+    state: "running",
+    error_class: null,
+    finished_at: null,
+    locked_by: "w1",
+    heartbeat_at: "2026-10-01T12:00:00Z",
+    progress: {
+      percent: 40,
+      done_sec: 400,
+      duration_sec: 1000,
+      elapsed_sec: 300,
+      eta_sec: 720,
+      estimated_sec: 600,
+      estimate_source: "default",
+      updated_at: new Date().toISOString(),
+    },
+  }),
+  job(3, {
+    state: "running",
+    kind: "analyze",
+    error_class: null,
+    finished_at: null,
+    locked_by: "w1",
+    heartbeat_at: "2026-10-01T12:00:00Z",
+    cancel_requested_at: "2026-10-01T12:00:00Z",
+    cancel_overdue: true,
+  }),
+  job(4, {
+    state: "pending",
+    error_class: null,
+    finished_at: null,
+    progress: {
+      percent: null,
+      done_sec: null,
+      duration_sec: 1000,
+      elapsed_sec: null,
+      eta_sec: 600,
+      estimated_sec: 600,
+      estimate_source: "history",
+      updated_at: null,
+    },
+  }),
+];
+
+/** Retry (dead job) and Cancel processing (running job) lie inside the region's box, `margin` px from its right edge. One polled reading. */
+async function expectActionsInside(
+  page: Page,
+  names: string[],
+  margin: number,
+) {
+  const region = jobsRegion(page);
+  for (const name of names) {
+    const btn = region.getByRole("button", { name, exact: true }).first();
+    await expect
+      .poll(async () => {
+        const r = await box(region);
+        const b = await box(btn);
+        return {
+          left: b.x >= r.x,
+          right: b.x + b.width <= r.x + r.width - margin,
+        };
+      })
+      .toEqual({ left: true, right: true });
+  }
+}
+
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 640]) {
+  for (const width of [360, 640, 768, 1024, 1151, 1152, 1280]) {
+    const table = width >= 1152;
+    test(`Ops jobs: Actions inside the region without scrolling (${scheme}, ${width}px)`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: 900 });
+      await stubOps(page, WORST_CASE);
+      await page.goto("/ops");
+      const region = jobsRegion(page);
+      if (table) {
+        await expect(region.getByRole("table")).toHaveCount(1);
+        await expect(region.getByRole("listitem")).toHaveCount(0);
+      } else {
+        await expect(region.getByRole("listitem")).toHaveCount(4);
+        await expect(region.getByRole("table")).toHaveCount(0);
+      }
+      await expect.poll(() => region.evaluate((el) => el.scrollLeft)).toBe(0);
+      const margin = table ? 16 : 0;
+      await expectActionsInside(page, ["Retry", "Cancel processing"], margin);
+      await expectNoPageScroll(page);
+
+      await region.getByRole("button", { name: "Retry", exact: true }).click();
+      await expect(
+        region.getByRole("button", { name: "Confirm retry" }),
+      ).toBeFocused();
+      await expectActionsInside(page, ["Confirm retry", "Cancel"], margin);
+      await expectNoPageScroll(page);
+
+      if (width === 1280) {
+        // Without the expanded error the table fits: no sideways scroll at all.
+        await expect
+          .poll(() => region.evaluate((el) => el.scrollWidth <= el.clientWidth))
+          .toBe(true);
+      }
+    });
+  }
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  for (const width of [1280, 1152]) {
     test(`Ops jobs table: one-line buttons, Actions before Last error (${scheme}, ${width}px)`, async ({
       page,
     }) => {
@@ -177,12 +293,6 @@ for (const scheme of ["light", "dark"] as const) {
         table.getByRole("button", { name: "Cancel", exact: true }),
       );
       await expectNoPageScroll(page);
-      // The table is wider than the region at both widths, so the region
-      // scrolls inside itself while the page does not (#465 covers Actions
-      // being off-screen there).
-      await expect
-        .poll(() => region.evaluate((el) => el.scrollWidth > el.clientWidth))
-        .toBe(true);
     });
   }
 }
@@ -326,7 +436,7 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("Ops jobs: crossing 640 px keeps an open Retry confirmation", async ({
+test("Ops jobs: crossing 1152 px keeps an open Retry confirmation", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -338,15 +448,17 @@ test("Ops jobs: crossing 640 px keeps an open Retry confirmation", async ({
     region.getByRole("button", { name: "Confirm retry" }),
   ).toBeFocused();
 
-  await page.setViewportSize({ width: 360, height: 900 });
-  await expect(region.getByRole("table")).toHaveCount(0);
-  await expect(region.getByRole("listitem")).toHaveCount(2);
-  await expect(
-    region
-      .getByRole("listitem")
-      .nth(0)
-      .getByRole("button", { name: "Confirm retry" }),
-  ).toBeFocused();
+  for (const width of [1151, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(region.getByRole("table")).toHaveCount(0);
+    await expect(region.getByRole("listitem")).toHaveCount(2);
+    await expect(
+      region
+        .getByRole("listitem")
+        .nth(0)
+        .getByRole("button", { name: "Confirm retry" }),
+    ).toBeFocused();
+  }
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(region.getByRole("table")).toHaveCount(1);
