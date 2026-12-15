@@ -33,6 +33,12 @@ const item = (id: string, title: string) => ({
   youtube_checked_at: null,
 });
 
+// Extra channels no result belongs to, so the picker's list is longer than the panel shows.
+const filler = (n: number) =>
+  Array.from({ length: n }, (_, i) =>
+    item("UC" + "m".repeat(20) + String(i).padStart(2, "0"), `Filler ${i}`),
+  );
+
 interface Stub {
   /** The `channel` values of every GET /api/search the page made, in order. */
   seen: string[][];
@@ -41,7 +47,7 @@ interface Stub {
 /** Even rows belong to channel A ("Acme Labs"), odd rows to B (a 100-character name). */
 async function stubApi(
   page: Page,
-  names: { a: string; b: string },
+  names: { a: string; b: string; more?: number },
 ): Promise<Stub> {
   const stub: Stub = { seen: [] };
   await page.route("**/api/**", async (route) => {
@@ -52,8 +58,8 @@ async function stubApi(
       await new Promise((r) => setTimeout(r, 300));
       return route.fulfill(
         json({
-          items: [item(A, names.a), item(B, names.b)],
-          total: 2,
+          items: [item(A, names.a), item(B, names.b), ...filler(names.more ?? 0)],
+          total: 2 + (names.more ?? 0),
           offset: 0,
           limit: 200,
         }),
@@ -388,6 +394,143 @@ for (const colorScheme of ["light", "dark"] as const) {
 
       expect(searchRequests).toBe(0);
       expect(stub.seen).toEqual([]);
+    });
+  });
+}
+
+// #479: the Channels picker on the Search page. It writes the same repeated `channel`
+// key the chips and the links do, so every assertion reads the URL or the requests.
+const picker = (page: Page) => page.getByRole("button", { name: /^Channels/ });
+const checkbox = (page: Page, name: string) =>
+  page.getByRole("checkbox", { name });
+
+for (const viewport of [
+  { width: 1280, height: 800 },
+  { width: 360, height: 800 },
+]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test.describe(`channel picker, ${viewport.width}px, ${colorScheme}`, () => {
+      test.use({ viewport, colorScheme });
+
+      test("two channels ticked by keyboard are searched together, survive a reload, and Back undoes the last", async ({
+        page,
+      }) => {
+        const stub = await stubApi(page, { a: "Acme Labs", b: "Initech" });
+        await page.goto("/search?q=x");
+        await expect(rowTitles(page)).toHaveCount(ROWS);
+        await expect(picker(page)).toHaveText("Channels");
+        await expect(picker(page)).toHaveAttribute("aria-expanded", "false");
+
+        await picker(page).focus();
+        await page.keyboard.press("Enter");
+        await expect(picker(page)).toHaveAttribute("aria-expanded", "true");
+        // The list loads after the panel opens; Tab only has a box to land on once it has.
+        await expect(checkbox(page, "Acme Labs")).toBeVisible();
+        await page.keyboard.press("Tab");
+        await expect(checkbox(page, "Acme Labs")).toBeFocused();
+
+        // The focus ring and the label are visible against the panel, in this colour scheme.
+        const look = await checkbox(page, "Acme Labs").evaluate((el) => {
+          const label = el.closest("label") as HTMLElement;
+          const panel = el.closest(".filter-panel") as HTMLElement;
+          return {
+            outline: getComputedStyle(el).outlineStyle,
+            width: parseFloat(getComputedStyle(el).outlineWidth),
+            text: getComputedStyle(label).color,
+            bg: getComputedStyle(panel).backgroundColor,
+          };
+        });
+        expect(look.outline).not.toBe("none");
+        expect(look.width).toBeGreaterThan(0);
+        expect(look.text).not.toBe(look.bg);
+        await expect(checkbox(page, "Acme Labs")).toBeInViewport();
+
+        await page.keyboard.press("Space");
+        await expect(page).toHaveURL(new RegExp(`/search\\?q=x&channel=${A}$`));
+        await expect(checkbox(page, "Acme Labs")).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(checkbox(page, "Initech")).toBeFocused();
+        await page.keyboard.press("Space");
+        await expect(page).toHaveURL(
+          new RegExp(`/search\\?q=x&channel=${A}&channel=${B}$`),
+        );
+        await expect.poll(() => stub.seen.at(-1)).toEqual([A, B]);
+        await expect(chip(page)).toContainText("Channel: Acme Labs");
+        await expect(chip(page)).toContainText("Channel: Initech");
+        await expect(picker(page)).toHaveText("Channels (2)");
+
+        await page.reload();
+        await expect(picker(page)).toHaveText("Channels (2)");
+        await picker(page).click();
+        await expect(checkbox(page, "Acme Labs")).toBeChecked();
+        await expect(checkbox(page, "Initech")).toBeChecked();
+
+        await page.goBack();
+        await expect(page).toHaveURL(new RegExp(`/search\\?q=x&channel=${A}$`));
+        await expect(picker(page)).toHaveText("Channels (1)");
+        // Back is a navigation inside the page: the panel stays open and shows the earlier URL.
+        await expect(picker(page)).toHaveAttribute("aria-expanded", "true");
+        await expect(checkbox(page, "Acme Labs")).toBeChecked();
+        await expect(checkbox(page, "Initech")).not.toBeChecked();
+      });
+
+      test("Escape closes the panel and returns focus to the button", async ({
+        page,
+      }) => {
+        await stubApi(page, { a: "Acme Labs", b: "Initech" });
+        await page.goto("/search?q=x");
+        await picker(page).click();
+        await checkbox(page, "Acme Labs").focus();
+        await page.keyboard.press("Escape");
+        await expect(picker(page)).toHaveAttribute("aria-expanded", "false");
+        await expect(picker(page)).toBeFocused();
+        await expect(checkbox(page, "Acme Labs")).toBeHidden();
+      });
+    });
+  }
+}
+
+for (const width of [320, 360]) {
+  test.describe(`channel picker layout, ${width}px`, () => {
+    test.use({ viewport: { width, height: 800 } });
+
+    test("a 100-character name wraps inside the panel, the list scrolls there, and the targets are 44px", async ({
+      page,
+    }) => {
+      await stubApi(page, { a: "Acme Labs", b: LONG_NAME, more: 40 });
+      await page.goto("/search?q=x");
+      await picker(page).click();
+      await expect(checkbox(page, LONG_NAME)).toBeVisible();
+      await noHorizontalOverflow(page);
+
+      // The list is its own scroll box: more rows than fit, and the panel did not grow with them.
+      const list = page.locator(".filter-panel .filter-options--scroll");
+      await expect
+        .poll(() =>
+          list.evaluate((el) => ({
+            scrolls: el.scrollHeight > el.clientHeight,
+            overflow: getComputedStyle(el).overflowY,
+            inside:
+              el.getBoundingClientRect().right <=
+              (el.closest(".filter-panel") as HTMLElement).getBoundingClientRect()
+                .right,
+          })),
+        )
+        .toMatchObject({ scrolls: true, inside: true });
+      expect(
+        await list.evaluate((el) => getComputedStyle(el).overflowY),
+      ).toMatch(/auto|scroll/);
+
+      const big = (box: { width: number; height: number } | null) =>
+        box !== null && box.width >= 44 && box.height >= 44;
+      await expect.poll(async () => big(await picker(page).boundingBox())).toBe(true);
+      for (const name of ["Acme Labs", LONG_NAME]) {
+        const row = page.locator(".filter-option").filter({
+          has: checkbox(page, name),
+        });
+        await row.scrollIntoViewIfNeeded();
+        await expect.poll(async () => big(await row.boundingBox())).toBe(true);
+      }
     });
   });
 }
