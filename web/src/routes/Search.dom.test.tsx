@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { setupUser } from '../test/user'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -69,11 +69,11 @@ async function settle() {
   })
 }
 
-async function mount(entry = '/search') {
+async function mount(entry = '/search', maxChannels?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const router = createMemoryRouter(
     [
-      { path: '/search', element: <Search /> },
+      { path: '/search', element: <Search maxChannels={maxChannels} /> },
       { path: '/videos/:videoId', element: <p>detail page</p> },
     ],
     { initialEntries: [entry] },
@@ -1270,5 +1270,248 @@ describe('scroll position (#460) with the channel filter', () => {
     await settle()
     expect(scrollIntoView).toHaveBeenCalledTimes(1)
     expect(scrollIntoView.mock.instances[0]).toBe(screen.getByRole('heading', { name: 'Results' }))
+  })
+})
+
+// ---- the channel picker (#479) -----------------------------------------------------
+
+const pickerButton = () => screen.getByRole('button', { name: /^Channels/ })
+// The panel is `hidden` while closed, and a hidden element has no accessible name to query by.
+const pickerPanel = () =>
+  document.getElementById(pickerButton().getAttribute('aria-controls') ?? '') as HTMLElement
+const box = (name: string) => screen.getByRole('checkbox', { name, hidden: true }) as HTMLInputElement
+const channelRequests = () => requests.filter((u) => u.pathname.endsWith('/channels'))
+
+describe('the channel picker (#479)', () => {
+  it('starts closed with no /channels request, then opens by click, Enter and Space', async () => {
+    stubChannels(() => page([hit(1)]))
+    await mount('/search?q=x')
+    expect(pickerButton().textContent).toBe('Channels')
+    expect(pickerButton().getAttribute('aria-expanded')).toBe('false')
+    expect(pickerButton().getAttribute('type')).toBe('button')
+    expect(pickerButton().getAttribute('aria-controls')).toBe(pickerPanel().id)
+    expect(pickerPanel().hidden).toBe(true)
+    expect(pickerPanel().getAttribute('role')).toBe('group')
+    expect(pickerPanel().getAttribute('aria-label')).toBe('Search in channels')
+    expect(channelRequests()).toHaveLength(0)
+
+    await user().click(pickerButton())
+    await settle()
+    expect(pickerButton().getAttribute('aria-expanded')).toBe('true')
+    expect(pickerPanel().hidden).toBe(false)
+    expect(channelRequests()).toHaveLength(1)
+    expect(box('Acme Labs').checked).toBe(false)
+    expect(box('Initech').checked).toBe(false)
+
+    pickerButton().focus()
+    await user().keyboard('{Enter}')
+    expect(pickerButton().getAttribute('aria-expanded')).toBe('false')
+    await user().keyboard(' ')
+    expect(pickerButton().getAttribute('aria-expanded')).toBe('true')
+    expect(channelRequests()).toHaveLength(1)
+  })
+
+  it('counts the URL channels in the button and ticks them', async () => {
+    stubChannels(() => page([hit(1)]))
+    await mount(`/search?q=x&channel=${A}&channel=${B}`)
+    expect(pickerButton().textContent).toBe('Channels (2)')
+    await user().click(pickerButton())
+    await settle()
+    expect(box('Acme Labs').checked).toBe(true)
+    expect(box('Initech').checked).toBe(true)
+  })
+
+  it('ticking pushes ?q=x&channel=A, resets the page, shows the chip and searches with it', async () => {
+    stubChannels(() => page(hits(1, 20), true))
+    const router = await mount('/search?q=x&page=2')
+    await user().click(pickerButton())
+    await settle()
+    await user().click(box('Acme Labs'))
+    await settle()
+    expect(router.state.location.search).toBe(`?q=x&channel=${A}`)
+    expect(router.state.historyAction).toBe('PUSH')
+    expect(router.state.preventScrollReset).toBe(true)
+    expect(chipGroup().textContent).toContain('Channel: Acme Labs')
+    expect(lastSearch().searchParams.getAll('channel')).toEqual([A])
+    expect(lastSearch().searchParams.get('offset')).toBe('0')
+  })
+
+  it('unticking removes only that value; with no query nothing is searched', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount(`/search?channel=${A}&channel=${B}`)
+    await user().click(pickerButton())
+    await settle()
+    await user().click(box('Acme Labs'))
+    await settle()
+    expect(router.state.location.search).toBe(`?channel=${B}`)
+    expect(box('Acme Labs').checked).toBe(false)
+    expect(box('Initech').checked).toBe(true)
+    expect(searchRequests()).toHaveLength(0)
+  })
+
+  it('Clear channels empties the key, shows only while ticked, and focuses the Channels button', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount(`/search?q=x&channel=${A}`)
+    await user().click(pickerButton())
+    await settle()
+    await user().click(screen.getByRole('button', { name: 'Clear channels' }))
+    await settle()
+    expect(router.state.location.search).toBe('?q=x')
+    expect(screen.queryByRole('button', { name: 'Clear channels' })).toBeNull()
+    expect(document.activeElement).toBe(pickerButton())
+  })
+
+  it('has no Clear channels button with nothing ticked', async () => {
+    stubChannels(() => page([hit(1)]))
+    await mount('/search?q=x')
+    await user().click(pickerButton())
+    await settle()
+    expect(screen.queryByRole('button', { name: 'Clear channels' })).toBeNull()
+  })
+
+  it('keeps focus on the checkbox after a tick, and Tab then Space ticks the next one', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount('/search?q=x')
+    await user().click(pickerButton())
+    await settle()
+    box('Acme Labs').focus()
+    await user().keyboard(' ')
+    await settle()
+    expect(document.activeElement).toBe(box('Acme Labs'))
+    await user().tab()
+    expect(document.activeElement).toBe(box('Initech'))
+    await user().keyboard(' ')
+    await settle()
+    expect(router.state.location.search).toBe(`?q=x&channel=${A}&channel=${B}`)
+    expect(document.activeElement).toBe(box('Initech'))
+  })
+
+  it('two ticks in one act both land, in the order ticked', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount('/search?q=x')
+    await user().click(pickerButton())
+    await settle()
+    act(() => {
+      fireEvent.click(box('Initech'))
+      fireEvent.click(box('Acme Labs'))
+    })
+    await settle()
+    expect(router.state.location.search).toBe(`?q=x&channel=${B}&channel=${A}`)
+    expect(box('Acme Labs').checked).toBe(true)
+    expect(box('Initech').checked).toBe(true)
+  })
+
+  it('at the injected cap the unticked boxes are disabled with the cap line, and unticking re-enables them', async () => {
+    const C = 'UC' + 'c'.repeat(22)
+    stubChannels(
+      () => page([hit(1)]),
+      () => ({ ...CHANNELS, items: [...CHANNELS.items, channelItem(C, 'Third')] }) as never,
+    )
+    await mount(`/search?q=x&channel=${A}&channel=${B}`, 2)
+    await user().click(pickerButton())
+    await settle()
+    expect(box('Third').disabled).toBe(true)
+    expect(box('Acme Labs').disabled).toBe(false)
+    expect(screen.getByText('At most 2 channels')).toBeTruthy()
+    await user().click(box('Acme Labs'))
+    await settle()
+    expect(box('Third').disabled).toBe(false)
+    expect(screen.queryByText('At most 2 channels')).toBeNull()
+  })
+
+  it('shows a channel the list does not know as a ticked box labelled with its ID, and unticks it', async () => {
+    stubChannels(() => page([hit(1)]))
+    const router = await mount(`/search?q=x&channel=${UNKNOWN}`)
+    await user().click(pickerButton())
+    await settle()
+    expect(box(UNKNOWN).checked).toBe(true)
+    await user().click(box(UNKNOWN))
+    await settle()
+    expect(router.state.location.search).toBe('?q=x')
+  })
+
+  it('shows Loading channels… while loading and a fixed alert on failure, keeping the chips', async () => {
+    const list = deferred()
+    stubChannels(
+      () => page([hit(1)]),
+      () => list.promise,
+    )
+    await mount(`/search?q=x&channel=${A}`)
+    await user().click(pickerButton())
+    expect(within(pickerPanel()).getByRole('status').textContent).toBe('Loading channels…')
+    list.resolve(json({ detail: 'secret' }, 500))
+    await settle()
+    expect(within(pickerPanel()).getByRole('alert').textContent).toBe('Could not load channels')
+    expect(chipGroup().textContent).toContain(`Channel: ${A}`)
+  })
+
+  it('says No channels yet and has no checkbox when the list is empty', async () => {
+    stubChannels(
+      () => page([hit(1)]),
+      () => ({ ...CHANNELS, items: [], total: 0 }) as never,
+    )
+    await mount('/search?q=x')
+    await user().click(pickerButton())
+    await settle()
+    expect(within(pickerPanel()).getByText('No channels yet')).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('Escape closes the panel and returns focus to the button; a click outside closes it', async () => {
+    stubChannels(() => page([hit(1)]))
+    await mount('/search?q=x')
+    await user().click(pickerButton())
+    await settle()
+    box('Acme Labs').focus()
+    await user().keyboard('{Escape}')
+    expect(pickerButton().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(pickerButton())
+    await user().click(pickerButton())
+    await user().click(document.body)
+    expect(pickerButton().getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('Tab out of the panel closes it', async () => {
+    stubChannels(() => page([hit(1)]))
+    await mount('/search?q=x')
+    await user().click(pickerButton())
+    await settle()
+    box('Initech').focus()
+    await user().tab()
+    expect(pickerButton().getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('the checkboxes follow the URL: a chip removal updates them and keeps its focus move', async () => {
+    stubChannels(() => page([hit(1)]))
+    await mount(`/search?q=x&channel=${A}&channel=${B}`)
+    await user().click(pickerButton())
+    await settle()
+    await user().click(screen.getByRole('button', { name: 'Remove channel filter: Acme Labs' }))
+    await settle()
+    expect(box('Acme Labs').checked).toBe(false)
+    expect(box('Initech').checked).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Results' }))
+  })
+
+  it('a result channel link replaces the ticks', async () => {
+    stubChannels(() => page([hit(1, { channel_id: B, channel_title: 'Initech' })]))
+    await mount(`/search?q=x&channel=${A}`)
+    await user().click(pickerButton())
+    await settle()
+    await user().click(screen.getByRole('link', { name: 'Initech, search only in this channel' }))
+    await settle()
+    expect(box('Acme Labs').checked).toBe(false)
+    expect(box('Initech').checked).toBe(true)
+  })
+
+  it('Search all channels still works with the panel open', async () => {
+    stubChannels((u) => (u.searchParams.has('channel') ? page([]) : page([hit(1)])))
+    const router = await mount(`/search?q=x&channel=${A}`)
+    await user().click(pickerButton())
+    await settle()
+    await user().click(screen.getByRole('button', { name: 'Search all channels' }))
+    await settle()
+    expect(router.state.location.search).toBe('?q=x')
+    expect(box('Acme Labs').checked).toBe(false)
   })
 })

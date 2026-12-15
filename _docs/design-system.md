@@ -169,6 +169,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `PlayerProvider` / `usePlayer()` | context only | One provider per page that has a player. `usePlayer()` returns `null` outside one, and callers fall back instead of throwing |
 | `AnalysisView` | TL;DR, Speakers, Topics, Claims, Quotes sections, then a `<footer>` with model, prompt version and `<time>` | Used by VideoDetail and by Compare's one-run fallback. Empty sections say "No topics extracted." (and similar), they are never omitted, except Speakers, which is omitted when the roster is empty |
 | `AnalysisEstimate` | `<section aria-labelledby>` (the exported `Section`) `Estimated analysis cost` with a `<ul>` of one `<li>` per model | Video page only (#153). Takes the `useAnalysisEstimate` query; renders the API's typed `state` and computes no price. Copy and states in 7.7 "Estimated analysis cost on the video page" |
+| `ChannelCheckboxes` | `<fieldset class="filter-group"><legend>Channels</legend>` with a `Loading channels…` status, a `Could not load channels` alert, a scrolling `filter-options--scroll` list of checkbox rows (IDs the list does not know first, ticked) and the `At most N channels` cap line | Used by the Library's Filter panel and the Search channel picker (#479). Holds no state: the caller passes the ticked IDs and gets the toggled ID back; `maxChannels` is injectable; `emptyText` (Search: `No channels yet`) is optional. Fetches through `useChannels` (shared `['channels']` cache). The open/close helper for both panels is the `useDisclosure` hook (`hooks/useDisclosure.ts`, 7.8) |
 | `ClaimItem`, `QuoteItem`, `TopicItem` | one `<li>` each | The one copy of item markup, shared by AnalysisView and Compare table cells. Speaker `unknown` displays as **"Unattributed"** (same word as the server renderer). Quotes use `<q>`; topic titles use `<strong>`; every time goes through `<Timestamp>` |
 
 ### Route-local components (not exported; reuse by moving them, not copying)
@@ -242,7 +243,7 @@ and an app footer.
 
 Library (#452): `channel` and `status` are repeated keys (`?channel=A&channel=B&status=done`); an invalid, duplicate or over-cap value drops the whole key. The Filter disclosure (7.8 pattern) opens an inline panel of checkboxes; a change rebuilds the list at once. A header press sorts by that column alone (primary key: flips direction, keeps other keys); headers show a plain arrow. The bulk-delete selection (7.12) is still dropped on any such change.
 
-Search (#467): `q`, `page` and a repeated `channel` (`?q=x&channel=A&channel=B&page=2`), parsed with the Library's channel rules (an invalid, duplicate or over-cap value drops the whole `channel` key with `replace`). Any change to `q` or `channel` resets to page 1; submitting a new query keeps the channels, and an empty box with channels leaves `?channel=...` only. A submit that changes the URL (including the first one from the idle page) lands on the `Results` heading at the top of the viewport (#477); an unchanged query does nothing.
+Search (#467): `q`, `page` and a repeated `channel` (`?q=x&channel=A&channel=B&page=2`), parsed with the Library's channel rules (an invalid, duplicate or over-cap value drops the whole `channel` key with `replace`). Any change to `q` or `channel` resets to page 1; submitting a new query keeps the channels, and an empty box with channels leaves `?channel=...` only. A submit that changes the URL (including the first one from the idle page) lands on the `Results` heading at the top of the viewport (#477); an unchanged query does nothing. The `Channels` picker (#479, 7.4) writes this same `channel` key: a tick or untick pushes `searchHref(q, 1, next)` (page 1, `q` kept; with no `q` just `?channel=`), so the checkboxes always show the URL and nothing is kept locally.
 
 Channels page (#448): `q`, `followed` (`yes`/`no`), `sort` (`title`, `added`, `videos`, `decoded`) and `order` (`asc`/`desc`), each at most once, applied in the browser to the loaded list. A bad or repeated value, a blank or over-long `q`, or an `order` without `sort` drops that key (`replace`); defaults are omitted. Typing in the search box replaces the history entry; the selects push one entry per change.
 
@@ -270,6 +271,19 @@ Query owns server state; there is no global client-state store.
   `Channel: <strong>{name}</strong>` and a `Remove channel filter` button (accessible name
   `Remove channel filter: {name}`); removing a chip moves focus to the `Results` heading, or to the
   search box when there is no query.
+- Search channel picker (#479): a `Channels` / `Channels (N)` button (`type="button"`, 7.8 disclosure) in
+  the search form's `.filters` row beside `Search`, and a sibling panel after the form
+  (`<div class="card filter-panel" role="group" aria-label="Search in channels">`) holding the shared
+  `ChannelCheckboxes` fieldset and, while any channel is ticked, a `Clear channels` button (focus then
+  moves to the `Channels` button). The picker applies on change, like every filter, and the form still
+  only submits the query. **A tick keeps focus on the checkbox** (Tab and Space tick the next one) and
+  keeps the scroll; only a chip removal and `Search all channels` move focus to `Results` / the search
+  box. **The chip row stays visible while the panel is open** (the Library hides its group while open):
+  the after-navigation scroll waits on the chips. Two ticks before the URL has rendered both land (the
+  newest written value is the base, as on the Channels page). The list is mounted, and `/channels`
+  requested, the first time the panel opens (a search with no channel makes no request); an ID the list
+  does not know is shown ticked, labelled with the ID; an empty list says `No channels yet`; at the cap
+  (100) the unticked boxes are disabled with `At most 100 channels`. A tick does not scroll to the results.
 - The Library's "Active filters" group also holds the search link (#478): "Search this channel"
   with one channel ticked, "Search these channels" with several, after "Manage channel". Both
   are `.link-target` (inline-flex, 44 px high).
@@ -412,6 +426,8 @@ colour or tooltip carries meaning.
 Ops `last_error`: the first line, cut to 200 characters with `…`, plus a
 `<button aria-expanded>` that switches between "Show full error" and "Hide".
 The expanded text is a `<pre>` (§3). In an Ops card it is the Last error item, same behaviour.
+
+Panel disclosures (Library `Filter`, Search `Channels`, #479): one `useDisclosure` hook gives the button `aria-expanded`/`aria-controls`, and the panel `id`/`hidden`; a click outside, focus leaving both button and panel, and Escape close it, and Escape returns focus to the button.
 
 ### 7.9 Player and seeking
 

@@ -1,10 +1,12 @@
-import { Fragment, useEffect, useId, useRef, useState, type RefObject } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router'
 import { formatTimestamp } from '../components/Timestamp'
 import { buildMomentHref } from '../lib/moment'
+import { ChannelCheckboxes } from '../components/ChannelCheckboxes'
 import { useChannels } from '../hooks/useChannels'
+import { useDisclosure } from '../hooks/useDisclosure'
 import { SearchError, useSearch, type SearchPage } from '../hooks/useSearch'
-import { publishedDate } from '../lib/library'
+import { MAX_CHANNELS, publishedDate, toggleChannel } from '../lib/library'
 import { KEEP_SCROLL, showListTop } from '../lib/scroll'
 import {
   excerptFragments,
@@ -27,7 +29,7 @@ const MATCHED_LABELS: Record<Result['matched_in'][number], string> = {
 
 // The query and page live in the URL only; TanStack Query owns the server state (architecture §9).
 // Everything shown is a React text node: stored text is never parsed as HTML.
-export function Search() {
+export function Search({ maxChannels = MAX_CHANNELS }: { maxChannels?: number } = {}) {
   const [params, setParams] = useSearchParams()
   const { q, page, channels, corrected } = parseSearchParams(params)
 
@@ -79,12 +81,36 @@ export function Search() {
     headingRef.current?.focus({ preventScroll: true })
   }
 
+  // The URL moves before React renders it (the router applies a navigation in a transition),
+  // so a second tick before the first has rendered would start from a stale `channels` and
+  // undo it. `written` holds what the page wrote and this render has not shown yet; the next
+  // change starts from its newest entry (the pattern of Channels.tsx).
+  const written = useRef<{ keys: string[]; channels: string[] } | null>(null)
+  const shown = params.toString()
+  useEffect(() => {
+    const pending = written.current
+    if (pending === null) return
+    // Caught up with the last write, or the URL went somewhere else (Back): drop it.
+    if (!pending.keys.includes(shown) || pending.keys.at(-1) === shown) written.current = null
+  }, [shown])
+
   // A filter change always resets to page 1 (design-system 7.3) and keeps the scroll position.
   const setChannels = (next: string[]) => {
-    setParams(new URLSearchParams(searchHref(q, 1, next)), KEEP_SCROLL)
+    const search = searchHref(q, 1, next)
+    written.current = { keys: [...(written.current?.keys ?? []), search], channels: next }
+    setParams(new URLSearchParams(search), KEEP_SCROLL)
+  }
+  // A chip removal and "Search all channels" land on the results; the picker keeps focus where it is.
+  const focusResults = () => {
     if (q === null) inputRef.current?.focus()
     else headingRef.current?.focus()
   }
+  const picker = useDisclosure()
+  // The list (and its /channels request) is mounted the first time the panel opens.
+  const [listOpened, setListOpened] = useState(false)
+  if (picker.open && !listOpened) setListOpened(true)
+  // The newest value the page has written, read in handlers only.
+  const newest = () => written.current?.channels ?? channels
 
   const submit = (next: string) => {
     const target = searchHref(next === '' ? null : next, 1, channels)
@@ -112,9 +138,53 @@ export function Search() {
     <section className="page search">
       <h1>Search</h1>
 
-      <SearchForm key={q ?? ''} initial={q ?? ''} onSubmit={submit} inputRef={inputRef} />
+      <SearchForm
+        key={q ?? ''}
+        initial={q ?? ''}
+        onSubmit={submit}
+        inputRef={inputRef}
+        extra={
+          <button className="btn" type="button" {...picker.buttonProps}>
+            {channels.length === 0 ? 'Channels' : `Channels (${channels.length})`}
+          </button>
+        }
+      />
 
-      {channels.length > 0 && <ChannelChips ids={channels} onSettled={onChipsSettled} onRemove={(id) => setChannels(channels.filter((c) => c !== id))} />}
+      <div className="card filter-panel" role="group" aria-label="Search in channels" {...picker.panelProps}>
+        {listOpened && (
+          <ChannelCheckboxes
+            selected={channels}
+            onToggle={(id) => setChannels(toggleChannel(newest(), id, maxChannels))}
+            maxChannels={maxChannels}
+            emptyText="No channels yet"
+          />
+        )}
+        {channels.length > 0 && (
+          <div>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                setChannels([])
+                picker.buttonRef.current?.focus()
+              }}
+            >
+              Clear channels
+            </button>
+          </div>
+        )}
+      </div>
+
+      {channels.length > 0 && (
+        <ChannelChips
+          ids={channels}
+          onSettled={onChipsSettled}
+          onRemove={(id) => {
+            setChannels(newest().filter((c) => c !== id))
+            focusResults()
+          }}
+        />
+      )}
 
       {q === null ? (
         <p className="muted">Search what was said in processed videos</p>
@@ -145,7 +215,14 @@ export function Search() {
           )}
           {noResults && channels.length > 0 && (
             <p>
-              <button type="button" className="btn" onClick={() => setChannels([])}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setChannels([])
+                  focusResults()
+                }}
+              >
                 Search all channels
               </button>
             </p>
@@ -267,10 +344,12 @@ function SearchForm({
   initial,
   onSubmit,
   inputRef,
+  extra,
 }: {
   initial: string
   onSubmit: (q: string) => void
   inputRef: RefObject<HTMLInputElement | null>
+  extra: ReactNode
 }) {
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | null>(null)
@@ -319,6 +398,7 @@ function SearchForm({
         <button type="submit" className="btn btn--primary">
           Search
         </button>
+        {extra}
       </div>
       {problem !== null && (
         <p id={problemId} role="alert" className="alert alert--danger">

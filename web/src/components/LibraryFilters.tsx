@@ -1,16 +1,9 @@
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type FocusEvent,
-  type KeyboardEvent,
-} from "react";
 import { Link } from "react-router";
+import { useDisclosure } from "../hooks/useDisclosure";
 import { useChannels } from "../hooks/useChannels";
+import { ChannelCheckboxes } from "./ChannelCheckboxes";
 import { searchChannelHref } from "../lib/search";
 import {
-  atChannelCap,
   hasFilters,
   isValidDate,
   MAX_CHANNELS,
@@ -43,53 +36,13 @@ export function LibraryFilters({
   onClearAll,
   maxChannels = MAX_CHANNELS,
 }: Props) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const { open, buttonProps, panelProps } = useDisclosure();
   const channels = useChannels();
 
-  // A click anywhere outside the button and the panel closes it.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target;
-      if (!(target instanceof Node)) return;
-      if (
-        buttonRef.current?.contains(target) ||
-        panelRef.current?.contains(target)
-      )
-        return;
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [open]);
-
-  const closeOnFocusOut = (e: FocusEvent) => {
-    const next = e.relatedTarget;
-    if (!(next instanceof Node)) return;
-    if (buttonRef.current?.contains(next) || panelRef.current?.contains(next))
-      return;
-    setOpen(false);
-  };
-
-  const closeOnEscape = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || !open) return;
-    e.preventDefault();
-    setOpen(false);
-    buttonRef.current?.focus();
-  };
-
   const listed = channels.data?.items ?? [];
-  const listedIds = new Set(listed.map((c) => c.channel_id));
-  const unlisted = channels.isPending
-    ? []
-    : state.channels.filter((id) => !listedIds.has(id));
   const nameOf = (id: string): string =>
     listed.find((c) => c.channel_id === id)?.title ?? seenTitles.get(id) ?? id;
   const count = tickedCount(state);
-  const capped = atChannelCap(state.channels, maxChannels);
   const onDate = (key: "from" | "to", value: string) => {
     if (value === "") onChange({ [key]: null });
     else if (isValidDate(value)) onChange({ [key]: value });
@@ -116,16 +69,7 @@ export function LibraryFilters({
             onChange={(e) => onDate("to", e.target.value)}
           />
         </label>
-        <button
-          ref={buttonRef}
-          className="btn"
-          type="button"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={() => setOpen(!open)}
-          onBlur={closeOnFocusOut}
-          onKeyDown={closeOnEscape}
-        >
+        <button className="btn" type="button" {...buttonProps}>
           {count === 0 ? "Filter" : `Filter (${count})`}
         </button>
         {hasFilters(state) && (
@@ -136,52 +80,21 @@ export function LibraryFilters({
       </form>
 
       <div
-        ref={panelRef}
-        id={panelId}
         className="card filter-panel"
         role="group"
         aria-label="Filter videos"
-        hidden={!open}
-        onBlur={closeOnFocusOut}
-        onKeyDown={closeOnEscape}
+        {...panelProps}
       >
-        <fieldset className="filter-group">
-          <legend>Channels</legend>
-          {channels.isPending && (
-            <p className="muted" role="status">
-              Loading channels…
-            </p>
-          )}
-          {channels.isError && (
-            <p className="alert alert--danger" role="alert">
-              Could not load channels
-            </p>
-          )}
-          <ul className="filter-options filter-options--scroll">
-            {[...unlisted, ...listed.map((c) => c.channel_id)].map((id) => (
-              <li key={id}>
-                <label className="filter-option">
-                  <input
-                    type="checkbox"
-                    checked={state.channels.includes(id)}
-                    disabled={capped && !state.channels.includes(id)}
-                    onChange={() =>
-                      onChange({
-                        channels: toggleChannel(
-                          state.channels,
-                          id,
-                          maxChannels,
-                        ),
-                      })
-                    }
-                  />
-                  <span>{nameOf(id)}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          {capped && <p className="muted">At most {maxChannels} channels</p>}
-        </fieldset>
+        <ChannelCheckboxes
+          selected={state.channels}
+          onToggle={(id) =>
+            onChange({
+              channels: toggleChannel(state.channels, id, maxChannels),
+            })
+          }
+          seenTitles={seenTitles}
+          maxChannels={maxChannels}
+        />
         <fieldset className="filter-group">
           <legend>Status</legend>
           <ul className="filter-options">

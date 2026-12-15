@@ -1531,6 +1531,11 @@ web/src/
   (#478): a "Search this channel" link on the Library's active-filter group ("Search these channels" for
   several ticked), on each Channels row and in the catalog header, all built by `searchChannelHref(ids)`
   in `lib/search.ts` (`/search?channel=...`, no `q`, no request until a query is submitted).
+  Picker (#479): a `Channels` disclosure in the search form lists the channels as checkboxes (the shared
+  `ChannelCheckboxes`, also the Library's) and writes the same key with `searchHref(q, 1, next)`. Its list
+  is mounted, so `/channels` is fetched, the first time the panel opens: a search with no channel still
+  makes no `/channels` request. A tick keeps focus and the scroll, and the next change starts from the
+  newest value the page wrote, so two quick ticks both land.
 - **List controls keep the scroll; paging scrolls to the list top (#460).**
   A control that only changes how a list is shown passes
   `preventScrollReset` (`KEEP_SCROLL` in `lib/scroll.ts`), so `ScrollRestoration`
