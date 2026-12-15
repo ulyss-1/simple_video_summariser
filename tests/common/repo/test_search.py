@@ -127,6 +127,7 @@ def test_a_query_without_a_positive_term_never_runs_the_search(
             return conn.execute(query, params)
 
     search_transcripts(Spy(), "-dogs", 10, 0)  # type: ignore[arg-type]
+    search_transcripts(Spy(), "-dogs", 10, 0, channel_ids=["UC" + "a" * 22])  # type: ignore[arg-type]
 
     assert SEARCH_SQL not in queries
     assert not any("ts_headline" in q or "FROM transcripts" in q for q in queries)
@@ -227,7 +228,7 @@ def test_the_search_uses_the_gin_index(conn: psycopg.Connection[Any]) -> None:
     conn.execute("SET enable_seqscan = off")
 
     plan = conn.execute(
-        "EXPLAIN " + SEARCH_SQL, {"q": "zebra", "limit": 21, "offset": 0}
+        "EXPLAIN " + SEARCH_SQL, {"q": "zebra", "limit": 21, "offset": 0, "channels": None}
     ).fetchall()
 
     assert "search_docs_fts_idx" in "\n".join(row[0] for row in plan)
@@ -1249,7 +1250,8 @@ def test_an_exclusion_in_the_transcript_still_excludes_a_title_match_on_a_non_en
 def test_the_sql_itself_returns_at_most_three_windows(conn: psycopg.Connection[Any]) -> None:
     # The Python side also slices to 3; this pins the SQL's own limit.
     _segments(conn, "sqlwin00001", [(i, f"zebra n{i}") for i in range(7)])
-    [row] = conn.execute(SEARCH_SQL, {"q": "zebra", "offset": 0, "limit": 5}).fetchall()
+    params = {"q": "zebra", "offset": 0, "limit": 5, "channels": None}
+    [row] = conn.execute(SEARCH_SQL, params).fetchall()
 
     windows = row[-5]
 
