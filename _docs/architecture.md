@@ -435,7 +435,11 @@ an ingest that holds its job lock takes `KEY SHARE` on the channel through the
 `videos` foreign key, and `FOR UPDATE` would deadlock with it, while `FOR NO KEY
 UPDATE` still conflicts with the `FOR SHARE` guards. Then come the active backfill
 request, the channel's jobs by `id`, its `videos` rows by `video_id`, and last the
-row delete of `channels`. The unfollow guards above find no row once it is gone and
+row delete of `channels`. A rename (`PATCH /channels/{id}`, #449) or a YouTube title
+refresh that really changes the display name takes the channel row (the `UPDATE`'s
+own lock, `FOR NO KEY UPDATE`) and then, in its trigger (#455), the channel's
+`videos` rows `FOR KEY SHARE` by `video_id`: the same order as above, and it
+conflicts only with a row delete of a video, which it then skips. The unfollow guards above find no row once it is gone and
 write nothing. The synchronous backfill, the planner's backfill slice, the catalog
 snapshot write and `POST /channels/{id}/catalog/process` read the row `FOR SHARE`
 too, requiring only that it exists (active or not), and raise
@@ -462,9 +466,10 @@ run: at most 500 new videos, fewer while 1000 backfill `ingest` jobs are pending
 videos YouTube lists. The planner task `channel_info` (every `CHANNEL_INFO_INTERVAL_SEC`,
 advisory lock `(LOCK_NAMESPACE, 11)`) takes active channels whose `info_attempted_at` is
 NULL or over a day old, never-attempted first then oldest, at most 10 per run and none
-after a 90 s budget, and reads two things with no transaction open: the avatar from the
+after a 90 s budget, and reads three things with no transaction open: the avatar from the
 channel tab (`https://www.youtube.com/channel/<id>`, thumbnail `avatar_uncropped`, size
-rewritten to `=s176`) and the count from the uploads playlist (the same `list_uploads`
+rewritten to `=s176`), the channel name from the same response (its `channel` key, as the
+resolver reads it, not `title` or `uploader`; #456) and the count from the uploads playlist (the same `list_uploads`
 call the backfill uses; `REMOVED` is "unknown", never 0). The channel tab's own
 `playlist_count` is not the video count. The logo is fetched with `urllib` from
 `yt3.googleusercontent.com` only, `https` only, with no redirect, at most 100 KB, only
@@ -474,6 +479,16 @@ serves it from `GET /channels/{id}/logo`. A failed part keeps its old value; one
 always fails is tried once a day. `POST /channels` makes no such call: a new channel is
 filled by the planner within one interval. The planner never writes `channels.custom_title` (#449): it
 is the owner's name, and a refresh of the YouTube title writes `title` only.
+
+The name (#456) is stripped, NUL-free and at most 200 characters; a blank, missing or
+non-string `channel` keeps the stored `title`, as does a failed tab call or a tab naming
+a different channel ID (the whole tab is ignored). A changed name overwrites `title` in
+the same `UPDATE`, whose locking CTE also returns the old value; a NULL `title` is filled
+(`fill_channel_title` stays fill-only, so `POST /channels` can never overwrite a refreshed
+name). An unfollowed channel is not refreshed and keeps its last known title. Exactly when
+`title` changes one INFO line `channel_info.title_changed` (`channel_id`, `old_title`,
+`new_title`, never `custom_title`) is logged. A rename on YouTube shows within about a day
+(`CHANNEL_INFO_INTERVAL_SEC` adds no new setting) plus the channel's turn in the queue.
 
 **Channel catalog (#242).** A user can browse a registered channel's uploads and
 queue a hand-picked subset. Browsing must not make a video "known", so the flat
@@ -603,6 +618,22 @@ A `pending` `analyze` job whose key is malformed (fails `^[^:]+:[^:]+$`, so no
 analyzer can ever claim it) is dead-lettered as `BUG` by the same pass, with a
 fixed, redacted `last_error` that does not echo the key (#200).
 
+The same pass has a second rule for a summarizer switch (#435): a `pending`
+`analyze` job whose summarizer part differs from the live `SUMMARIZER`, and
+whose `run_after` is older than a grace period (24 hours, a parameter of
+`resolve_stale_analyze`, not a setting), is marked `dead` as superseded
+(`error_class` NULL, `last_error = 'superseded: SUMMARIZER is now <live>'`)
+whatever its version part, at most 200 per run, highest priority first
+(`summarizer_limit_reached` in the run log line says more follow). It is never
+re-keyed or claimed onto another summarizer, so the exact-match claim stays and
+no stranded job reaches a paid summarizer outside the sweep's caps. Its row,
+key, attempts, priority and payload are kept and nothing is deleted; the
+`reanalysis_sweep` that runs after it re-creates the work at the live key
+(priority -5, under `SWEEP_MAX_*`), unless the video already has an analysis at
+`PROMPT_VERSION`. Ops retry revives the job at its old key with a fresh grace
+(`retry_dead` resets `run_after`). This supersedes #100's statement that such
+jobs stay pending by design.
+
 ### Reaping (C2)
 
 ```sql
@@ -633,7 +664,7 @@ costs hours of CPU, so it gets one second chance, not three.
 
 CREATE TABLE channels (
     channel_id    TEXT PRIMARY KEY,
-    title         TEXT,
+    title         TEXT,                                -- the YouTube name; filled when NULL, then refreshed by channel_info when YouTube renames the channel (#456)
     active        BOOLEAN     NOT NULL DEFAULT true,
     monitor_from  TIMESTAMPTZ NOT NULL DEFAULT now(),  -- D9b forward-only cutoff
     last_polled   TIMESTAMPTZ,
@@ -648,7 +679,7 @@ CREATE TABLE channels (
     logo_fetched_at TIMESTAMPTZ,
     youtube_video_count INTEGER,                       -- videos YouTube listed at the last check; NULL = never read (#446)
     youtube_checked_at TIMESTAMPTZ,                    -- NULL iff youtube_video_count IS NULL
-    custom_title  TEXT,                                -- owner's name; display = COALESCE(custom_title, title); only the rename endpoint writes it (#449, migration 0028)
+    custom_title  TEXT,                                -- owner's name; display = COALESCE(custom_title, title); only the rename endpoint writes it, the #456 title refresh never does (#449, migration 0028)
     info_attempted_at TIMESTAMPTZ,                     -- last logo/count attempt, success or failure; drives the once-a-day rule (#446)
     CHECK (poll_failures >= 0),
     CHECK ((poll_failures = 0) = (poll_failing_since IS NULL)),
@@ -749,9 +780,9 @@ the SPA.
 Search (#111) matches more than the transcript, so a second table holds one
 combined, weighted vector per video. A generated column cannot read other
 tables, so `search_docs.fts` is a plain column kept in sync by the database
-(triggers on `videos`, `transcripts` and `analyses`; the `analyses` one is a
-deferred constraint trigger that fires at commit, after topics and claims are
-inserted). It is created by migration `0010_search_docs`:
+(triggers on `videos`, `transcripts`, `analyses` and, since #455, `channels`; the
+`analyses` one is a deferred constraint trigger that fires at commit, after topics
+and claims are inserted). It is created by migration `0010_search_docs`:
 
 ```sql
 CREATE TABLE search_docs (
@@ -766,6 +797,21 @@ CREATE INDEX search_docs_fts_idx ON search_docs USING GIN (fts);
 ```
 
 Query weights are `'{0.1, 0.2, 0.4, 1.0}'` (D, C, B, A).
+
+Channel names (#455, migration `0029_search_channel_name`): `refresh_search_doc`
+also reads `channels` and adds the display name, `COALESCE(custom_title, title)`
+(the rule of `display_name_sql`, #449), at weight B, shared with the TL;DR (all
+four labels are taken), English. It is never part of `analysis_text`. A NULL name
+or a video with no channel adds nothing. `channels_search_docs_trg` fires `AFTER
+UPDATE OF title, custom_title` only when either value really changes (`WHEN ... IS
+DISTINCT FROM`, so the daily title refresh of #446 writes nothing when the title is
+unchanged) and re-runs `refresh_search_doc` for the channel's videos in the same
+transaction, after locking them `FOR KEY SHARE` in `video_id` order (a video
+deleted meanwhile is skipped). `videos_search_docs_trg` now fires on `UPDATE OF
+title, description, channel_id`, so a stub that gets its channel later is
+re-indexed. Deleting a channel needs no cleanup (its videos go first and
+`search_docs` cascades); unfollowing keeps the videos findable by the name. The
+migration rebuilds every row.
 
 Highlighted excerpts for title and analysis matches (#169, migration
 `0022_search_analysis_text`): `search_docs.analysis_text TEXT NOT NULL DEFAULT ''`
@@ -1274,7 +1320,7 @@ separated per D13.
 | `GET` | `/channels` | paginated channel list, powers the Library channel filter and the Channels page: `{items: [{channel_id, title, youtube_title, custom_title, active, video_count, added_at, decoded_count, youtube_video_count, youtube_checked_at, has_logo}], total, offset, limit}` (#119, #446). `video_count` counts the channel's `videos` rows; `decoded_count` those with at least one `analyses` row (the Library's `done`); `youtube_video_count` is what YouTube's uploads playlist listed at `youtube_checked_at` (`null` until read; it includes Shorts and live streams and excludes private and members-only videos, so it can differ from the channel page); `has_logo` is `logo_image IS NOT NULL`. No image bytes are read, and the list stays two statements however large `limit` is (#449) `title` is the display name, `COALESCE(custom_title, title)`, and the list is ordered by it (`ASC NULLS LAST, channel_id ASC`, inner and outer query); `youtube_title` and `custom_title` (string or null) are the two parts |
 | `GET` | `/channels/{id}/logo` | the saved logo bytes with the stored `Content-Type`, `Cache-Control: public, max-age=3600` and `X-Content-Type-Options: nosniff` (nginx adds no headers under `/api/`); `404` with one fixed body for an unknown channel and for one without a logo, `422` for a malformed ID; never a redirect to Google, so the CSP's `img-src 'self'` covers it (#446) |
 | `GET` | `/channels/{id}` | one channel, active or not: `{channel_id, title, youtube_title, custom_title, active, monitor_from, added_at, video_count}` (`video_count` counts its `videos` rows as `GET /channels` does); no subprocess, no write; `404` unknown, `422` malformed ID (#235) (#449) `title` is the display name; `youtube_title` and `custom_title` (string or null) are the two parts |
-| `PATCH` | `/channels/{id}` | body `{custom_title: string or null}` (#449), JSON only (`415` otherwise), strict with extra keys forbidden: names the channel or, with `null`, an empty string or whitespace, resets it. The string is trimmed at both ends (spaces, other non-control whitespace and tab), internal whitespace is kept, Unicode is allowed, and at most `MAX_CHANNEL_NAME_CHARS` (100, a module constant read per request) code points are kept after trimming; any other control character (Unicode category Cc, NUL included) anywhere is a `422`, never a reset. Every `422` has one fixed message per cause and never echoes the submitted value. `404` with the fixed `CHANNEL_NOT_REGISTERED` body for an unknown channel, `422` for a malformed or percent-encoded ID. Answers `200` with the object of `GET /channels/{id}`. One `UPDATE channels SET custom_title = ... WHERE channel_id = ... RETURNING ...`, never an upsert, so a channel deleted concurrently answers `404` and is not recreated; it takes only that row lock and adds nothing to the lock order in section 4. Works for an unfollowed channel and a stub channel without a title. Logs one `channel.renamed` line with `channel_id` and `reset`, never the name |
+| `PATCH` | `/channels/{id}` | body `{custom_title: string or null}` (#449), JSON only (`415` otherwise), strict with extra keys forbidden: names the channel or, with `null`, an empty string or whitespace, resets it. The string is trimmed at both ends (spaces, other non-control whitespace and tab), internal whitespace is kept, Unicode is allowed, and at most `MAX_CHANNEL_NAME_CHARS` (100, a module constant read per request) code points are kept after trimming; any other control character (Unicode category Cc, NUL included) anywhere is a `422`, never a reset. Every `422` has one fixed message per cause and never echoes the submitted value. `404` with the fixed `CHANNEL_NOT_REGISTERED` body for an unknown channel, `422` for a malformed or percent-encoded ID. Answers `200` with the object of `GET /channels/{id}`. One `UPDATE channels SET custom_title = ... WHERE channel_id = ... RETURNING ...`, never an upsert, so a channel deleted concurrently answers `404` and is not recreated; it takes that row lock and, when the display name changes, the channel's `videos` rows `FOR KEY SHARE` by `video_id` in the search trigger (#455), the order of section 4 (channel row, then videos), and re-indexes those videos in the same transaction. Works for an unfollowed channel and a stub channel without a title. Logs one `channel.renamed` line with `channel_id` and `reset`, never the name |
 | `POST` | `/channels/{id}/unfollow` | body `{}`, JSON only (`415` otherwise); unfollow and keep the videos (#235). In one transaction, channel row first: `active = false`, poll health and feed-gap columns reset, and the channel's pending or running backfill request ended exactly as `backfill/cancel` does. Answers `200` `{channel_id, active: false, changed, backfill: {backfill_id, cancelled_jobs} \| null}`; `changed: false` and nothing else written for an already inactive channel (an ad-hoc stub's request is still ended), so repeating is safe. Videos, transcripts, analyses, tombstones, the catalog snapshot and every other job are untouched. `POST /channels` follows it again, forward-only from `now()`. `404` unknown, `422` malformed ID. Deleting the channel with its videos is #339 |
 | `DELETE` | `/channels/{id}` | delete the channel and every video of it, whatever the `origin` (`rss`, `backfill` or `adhoc`), in one transaction (#339). Each video gets exactly what `POST /videos/delete` does (tombstone, derived data, jobs per #303), through the shared repository function without `MAX_BULK_DELETE`; the active backfill request is ended with the #116 rule first, all of the channel's `backfill_requests` rows are deleted, `channel_catalog_entries` go by their cascade, then the `channels` row. Lock order: channel row `FOR NO KEY UPDATE`, active request, jobs by `id`, `videos` by `video_id`, the row delete (the lock-order note in section 4). Answers `200` `{channel_id, deleted_videos, cancelled_backfill: {backfill_id, cancelled_jobs} \| null}`; media files are unlinked after the commit as in `POST /videos/delete`. Tombstones keep the owner rule: following the channel again and backfilling does not bring the videos back, only an explicit `POST /videos` does. `404` unknown, `422` for a malformed or percent-encoded ID, `503` on a database failure with nothing changed |
 | `POST` | `/channels/{id}/backfill` | `{limit, dry_run}`; priority `-10` (D9b) |
@@ -1293,7 +1339,7 @@ separated per D13.
 | `GET` | `/videos/{id}/analysis-estimate` | estimated USD cost of the LLM analysis per model (#153): `{video_id, summarizer, transcript_chars, batch, estimates: [{model, state, cost_usd, reason, samples}]}`; `state` is `estimated`, `unknown` (with `reason` `no_transcript`, `no_cost_samples` or `no_price`) or `free`; see section 10 |
 | `GET` | `/videos/{id}/transcript` | paginated segments |
 | `GET` | `/videos/{id}/render` | **server-side HTML render** (D12c) (#449) the page meta line shows the channel's display name, HTML-escaped |
-| `GET` | `/search?q=` | FTS over `search_docs` (title, latest analysis, preferred transcript); `matched_in` and transcript `ts_headline` excerpts. Transcript search uses a mapped built-in PostgreSQL configuration or `simple`; with `simple`, exact whole runs/tokens can match, but text inside an unspaced run cannot unless whitespace or punctuation creates a token boundary (#167). (#449) `channel_title` is the channel's display name, `COALESCE(custom_title, title)` |
+| `GET` | `/search?q=` | FTS over `search_docs` (title, channel display name, latest analysis, preferred transcript); `matched_in` (`title`, `channel`, `analysis`, `transcript`, in that order, each read from the source text, not from the weight labels) and transcript `ts_headline` excerpts. (#455) A channel-name hit has no excerpt; `channel_match` is the display name as `{text, match}` spans with the query words marked, non-null exactly when `channel` is in `matched_in`. The visible name is the searched name: a custom name hides the YouTube title. Transcript search uses a mapped built-in PostgreSQL configuration or `simple`; with `simple`, exact whole runs/tokens can match, but text inside an unspaced run cannot unless whitespace or punctuation creates a token boundary (#167). (#449) `channel_title` is the channel's display name, `COALESCE(custom_title, title)` |
 | `GET` | `/ops/channels` | current poll health plus nullable feed-gap state; strict `failing` or `attention` filter (mutually exclusive), failures first, then oldest gaps, then healthy channels (#449) `title` is the display name, also in the `ORDER BY` tie-break |
 | `GET` | `/ops/jobs` | filter by state/kind — powers Ops view. Each row carries `cancel_overdue` (boolean, required, #411): `state = 'running' AND cancel_requested_at IS NOT NULL AND now() - cancel_requested_at > CANCEL_OVERDUE_SEC`, computed in the same read with the database clock; `false` for every other state, including a `done` job with a stale request and a `dead` / `CANCELLED` one. `active_job` of `GET /videos/{id}` (and of the library items) carries the same flag |
 | `POST` | `/ops/jobs/{id}/retry` | resurrect a dead job |
@@ -1400,8 +1446,8 @@ changed something" from "my LLM is down" at a glance.
 
 A NULL `error_class` on a `pending`/`dead` job means the reaper reset it after a
 lost heartbeat (`last_error = 'worker lost: heartbeat stale'`); it is not a
-class and has no retry policy. A job superseded by `stale_analyze` (§11.6 of
-the queue) also has a NULL class; an `analyze` job with a malformed
+class and has no retry policy. A job superseded by `stale_analyze` (a new
+`PROMPT_VERSION` or a new `SUMMARIZER`, §5) also has a NULL class; an `analyze` job with a malformed
 `dedupe_key` is dead-lettered by that resolution as `BUG` (#200).
 
 ---
@@ -1465,7 +1511,10 @@ web/src/
   shows it by reading the field it read before; only the Channels page reads `youtube_title` and `custom_title`
   (the placeholder, the "YouTube title" line, Reset name). After a rename the queries `channels`, `channel`,
   `videos`, `video`, `search`, `deleted-videos` and `ops` are invalidated. Migration `0028` adds the column
-  (`docker compose run --rm migrate`; apply it before the new API image serves traffic).
+  (`docker compose run --rm migrate`; apply it before the new API image serves traffic). A rename also
+  re-indexes search in the same transaction (#455): migration `0029` is applied the same way and rebuilds
+  the search index for every video; the result's `Channel` label and the `<mark>` in the channel name
+  come from `matched_in` and `channel_match`.
 - **Ops jobs layout (#462).** The Ops jobs list renders one stacked card per job below 640 px and the table from
   640 px up, chosen by a viewport hook (`useMediaQuery` in `lib/`, `window.matchMedia` through `useSyncExternalStore`;
   no `matchMedia` means the table). Behaviour, texts and accessible names do not change, and no dependency, API or
@@ -1592,27 +1641,27 @@ than reading `os.environ` directly.
 | `SWEEP_MAX_USD_ANTHROPIC` | `2.50` | planner: cumulative per-`PROMPT_VERSION` USD budget of re-analysis sweep jobs while `SUMMARIZER=anthropic` (#153); finite and `>= 0`, `0` = none; not read for ollama or free, so dormant under `SUMMARIZER=free` |
 | `CHUNK_SEC` | `900` | transcriber, analyzer |
 | `OVERLAP_SEC` | `60` | transcriber, analyzer |
-| `WHISPER_MODEL` | `large-v3` | transcriber |
-| `WHISPER_COMPUTE` | `int8` | transcriber |
+| `WHISPER_MODEL` | `large-v3` | transcriber, api (its ops and estimate routes look up the transcriber's model, #433) |
+| `WHISPER_COMPUTE` | `int8` | transcriber, api (same, #433) |
 | `WHISPER_THREADS` | `0` (auto) | transcriber |
 | `STT_ENGINE_EN` | `whisper` | transcriber: speech-to-text engine for videos known to be English, `whisper` / `cohere-nano` / `cohere-2b` (section 7.2, #442) |
-| `PREFER_WHISPER` | `0` | transcriber: explicit override, `1` ignores YouTube captions and sends every video to Whisper (startup WARNING; not for production, #416) |
-| `AUTO_CAPTION_FALLBACK` | `1` | transcriber, planner: auto-generated English captions are allowed when there is no manual track (#416) |
+| `PREFER_WHISPER` | `0` | transcriber, planner, api (all read it; compose.yml's shared `x-backend-env` passes it, #433): explicit override, `1` ignores YouTube captions and sends every video to Whisper (startup WARNING; not for production, #416) |
+| `AUTO_CAPTION_FALLBACK` | `1` | transcriber, planner, api (shared `x-backend-env`, #433): auto-generated English captions are allowed when there is no manual track (#416) |
 | `CAPTIONS_CHECK_TIMEOUT_SEC` | `30` (5..120) | transcriber: hard wall-clock cap on the caption download step of ingest; a 429, an error or no answer within it sends the video to Whisper at once (#416) |
 | `SKIP_SHORTS` | `0` | planner (poll), transcriber (ingest): `1` records YouTube Shorts found by RSS polling or backfill as `unavailable = 'short'` and never processes them; `0` (default, owner decision on #80) includes them. Never applies to `adhoc` submissions. A global flag for now; the owner intends to promote it to a per-channel choice once per-channel settings exist (§7.1, Shorts policy) |
 | `AUDIO_KEEP` / `AUDIO_TTL_DAYS` / `AUDIO_MAX_GB` | `1` / `30` / `20` | transcriber, planner |
-| `AUDIO_MIN_FREE_GB` / `AUDIO_MIN_FREE_PCT` | `2` / `5` | planner: free-space floor on the `AUDIO_DIR` volume (#105). When free space is below the larger of the two, audio retention evicts the oldest audio beyond what `AUDIO_MAX_GB` would, never a running job's. `0` for either disables that half; `AUDIO_MAX_GB` and `AUDIO_MIN_FREE_GB` are finite floats (`inf`/`NaN`/negative fail at startup, #197); `AUDIO_MIN_FREE_PCT` is `0 <= x < 100`. A floor at or above the volume size evicts nothing and logs `planner.audio_retention.free_space_floor_invalid` |
+| `AUDIO_MIN_FREE_GB` / `AUDIO_MIN_FREE_PCT` | `2` / `5` | planner and transcriber (compose passes both to both, #433): free-space floor on the `AUDIO_DIR` volume (#105). When free space is below the larger of the two, audio retention evicts the oldest audio beyond what `AUDIO_MAX_GB` would, never a running job's. `0` for either disables that half; `AUDIO_MAX_GB` and `AUDIO_MIN_FREE_GB` are finite floats (`inf`/`NaN`/negative fail at startup, #197); `AUDIO_MIN_FREE_PCT` is `0 <= x < 100`. A floor at or above the volume size evicts nothing and logs `planner.audio_retention.free_space_floor_invalid` |
 | `POLL_INTERVAL_SEC` | `3600` | planner |
 | `RECONCILE_INTERVAL_SEC` | `21600` | planner: how often each active channel's newest uploads are checked against the RSS feed for videos it dropped (#93) |
 | `BACKFILL_INTERVAL_SEC` | `60` | planner: how often the `channel_backfill` task takes one bounded slice of the oldest pending backfill request (#115) |
 | `CATALOG_ENRICH_INTERVAL_SEC` / `CATALOG_ENRICH_BATCH_SIZE` | `30` / `10` | planner: how often the `catalog_enrichment` task runs and how many channel catalog rows (one yt-dlp call each) it enriches per run (#242) |
-| `CHANNEL_INFO_INTERVAL_SEC` | `300` | planner: how often the `channel_info` task fills and refreshes channel logos and YouTube video counts (#446); each channel is attempted at most once a day |
+| `CHANNEL_INFO_INTERVAL_SEC` | `300` | planner: how often the `channel_info` task fills and refreshes channel logos, YouTube video counts and YouTube titles (#446, #456); each channel is attempted at most once a day |
 | `UPCOMING_MAX_WAIT_DAYS` | `14` | transcriber: ingest reschedules a premiere or live stream until it is available, and dead-letters it this many days after discovery (#65) |
 | `CANCELLED_JOB_RETENTION_DAYS` | `7` | planner: the `reap` task deletes a `dead` / `CANCELLED` job of a deleted video (tombstone, no `videos` row) this many days after it finished (#327); its returned count includes them |
 | `HEARTBEAT_SEC` / `REAP_AFTER_SEC` | `60` / `300` | workers, planner |
 | `CANCEL_OVERDUE_SEC` | derived, not a variable | `3 * CANCEL_POLL_SEC + 15` (30 s at the default), a property of settings in `common/config.py`; never read from the environment. Always below `REAP_AFTER_SEC` because `CANCEL_POLL_SEC <= HEARTBEAT_SEC <= REAP_AFTER_SEC / 2`. Drives `cancel_overdue` in the API (#411) |
 | `CANCEL_POLL_SEC` | `5` | workers: how often a running job's cancel flag is read (never written) so a user cancel is noticed in seconds; rejected when above `HEARTBEAT_SEC` (#395) |
-| `MAX_ATTEMPTS_TRANSCRIBE` | `2` | transcriber |
+| `MAX_ATTEMPTS_TRANSCRIBE` | `2` | transcriber, api (ops statistics) |
 | `INGEST_MAX_RUNTIME_SEC` / `ANALYZE_MAX_RUNTIME_SEC` / `TRANSCRIBE_MAX_RTF` | `600` / `7200` (computed) / `3.0` | workers (§11.5); compose passes `ANALYZE_MAX_RUNTIME_SEC` to the analyzer only. The analyze limit is per attempt wall time and includes time blocked on a provider batch: in Anthropic batch mode one job makes 3 sequential batch waits (roster, chunks, reduce; up to 6 with repair rounds), each up to `ANTHROPIC_BATCH_MAX_WAIT_SEC`, so when the variable is unset or empty, batch mode uses max(7200, 3 x that value + 600), 11400 at the defaults, and everything else uses 7200 (an explicit value always wins); a watchdog-killed attempt resumes its recorded batches (#89). CPU Ollama on the deploy host costs about 1.0 to 1.4 s per second of video (#382), so 7200 covers videos up to about 85 to 120 minutes (owner decision on #190) |
 | `TRANSCRIBER_CPUS` | `3.0` | compose |
 | `ALERT_WEBHOOK_URL` | unset (no channel) | planner: secret; `TOOL_FAILURE` / `RESOURCE` dead-letters are POSTed here (#67) |
@@ -1621,6 +1670,8 @@ than reading `os.environ` directly.
 | `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` | `1` / `5` | api: bounds of the Postgres connection pool opened at startup (#95); positive, and `MIN <= MAX` (equal is fine) |
 | `DB_POOL_TIMEOUT_SEC` | `2` | api: how long a request waits for a pooled connection before `503`; positive, at most `4` so the wait fits inside the 5 s healthcheck timeout (11.4) |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `json` | all |
+
+Passthrough rule (#433): every setting a service reads is set from `.env` through `compose.yml` for each service that reads it, except the ones listed with a reason in `NOT_FORWARDED` in `tests/test_compose.py` (`AUDIO_DIR`, `LOG_LEVEL`, the heartbeat and reap timings that validators tie together, the file paths, and a few tuning knobs read from their default only). `test_every_setting_a_service_reads_is_forwarded_to_that_service` reads `Settings.model_fields` and fails, naming the setting and the service, when a reader service does not get the key (through `x-backend-env` or its own block), when a setting is in neither list, or when a forwarded key is missing from `.env.example`; a second test checks every written default against the `Settings` default. `ALERT_WEBHOOK_URL` is passed as a plain variable: it never appears in the planner's logs, but `docker compose config` prints the interpolated value, so do not share that output.
 
 Analysis cost estimate (#153). One pure function, `common/cost_estimate.py::estimate_cost_usd`, serves the `GET /videos/{id}/analysis-estimate` route and (see the sweep budget) the re-analysis sweep: transcript characters x the median recorded `analyses.cost_usd` per character of the model (`median_cost_per_char`, newest 20 analyses, #117). It is not `chars / 4 x price`, which ignores prompts, roster and reduce passes and output and runs about 5x low. The route encodes the result as a closed `state`: `estimated` (`cost_usd` a number, `reason` null), `unknown` (`cost_usd` null, `reason` `no_price` checked first, then `no_transcript`, then `no_cost_samples`) or `free` (`SUMMARIZER=ollama` or `free`: no API cost). It lists the configured model and, under `anthropic`, every other model with a stored analysis of the video (at most 5). The recorded cost already carries the 0.5 Batches factor of the runs that produced it, so the estimate never multiplies by it again; `batch` only reports `ANTHROPIC_BATCH`. After flipping `ANTHROPIC_BATCH` the median follows the new mode only as new analyses replace the newest 20.
 
@@ -2130,6 +2181,9 @@ name: ytdigest
 # on the service; `ANTHROPIC_API_KEY` is on `analyzer` only, never here.
 # OLLAMA_MODEL and ANTHROPIC_MODEL are here because the api names the configured
 # model in the analysis estimate and the planner estimates the sweep for it (#153).
+# PREFER_WHISPER and AUTO_CAPTION_FALLBACK are here because api (submit and
+# retranscribe routes), planner (backfill, caption fallback) and transcriber
+# (ingest) all read them (#433).
 x-backend-env: &backend-env
   DATABASE_URL: postgresql://ytdigest:${POSTGRES_PASSWORD}@db:5432/ytdigest
   SUMMARIZER: ${SUMMARIZER:-ollama}
@@ -2139,6 +2193,8 @@ x-backend-env: &backend-env
   PROMPT_VERSION: ${PROMPT_VERSION:-v1}
   CHUNK_SEC: ${CHUNK_SEC:-900}
   OVERLAP_SEC: ${OVERLAP_SEC:-60}
+  PREFER_WHISPER: ${PREFER_WHISPER:-0}
+  AUTO_CAPTION_FALLBACK: ${AUTO_CAPTION_FALLBACK:-1}
   LOG_FORMAT: json
 
 x-logging: &logging
@@ -2185,7 +2241,17 @@ services:
   api:
     image: ytdigest-backend:latest
     command: uvicorn services.api.main:app --host 0.0.0.0 --port 8000
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Connection pool (#95); only the api pools.
+      DB_POOL_MIN_SIZE: ${DB_POOL_MIN_SIZE:-1}
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-5}
+      DB_POOL_TIMEOUT_SEC: ${DB_POOL_TIMEOUT_SEC:-2}
+      # The ops and estimate routes read the transcriber's model and attempt
+      # limit, so they must match it (#433).
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3}
+      WHISPER_COMPUTE: ${WHISPER_COMPUTE:-int8}
+      MAX_ATTEMPTS_TRANSCRIBE: ${MAX_ATTEMPTS_TRANSCRIBE:-2}
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
@@ -2217,6 +2283,14 @@ services:
       AUDIO_TTL_DAYS: ${AUDIO_TTL_DAYS:-30}
       AUDIO_MAX_GB: ${AUDIO_MAX_GB:-20}
       AUDIO_KEEP: ${AUDIO_KEEP:-1}
+      AUDIO_MIN_FREE_GB: ${AUDIO_MIN_FREE_GB:-2}
+      AUDIO_MIN_FREE_PCT: ${AUDIO_MIN_FREE_PCT:-5}
+      BACKFILL_INTERVAL_SEC: ${BACKFILL_INTERVAL_SEC:-60}
+      # An empty URL means no alert channel. It is a secret, passed as this
+      # variable only; the settings object never prints it.
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_FORMAT: ${ALERT_WEBHOOK_FORMAT:-json}
+      ALERT_MIN_INTERVAL_SEC: ${ALERT_MIN_INTERVAL_SEC:-3600}
       SWEEP_MAX_JOBS_ANTHROPIC: ${SWEEP_MAX_JOBS_ANTHROPIC:-100}
       SWEEP_MAX_USD_ANTHROPIC: ${SWEEP_MAX_USD_ANTHROPIC:-2.50}
     depends_on:
@@ -2252,6 +2326,7 @@ services:
       OLLAMA_OUTPUT_RESERVE_TOKENS: ${OLLAMA_OUTPUT_RESERVE_TOKENS:-2048}
       OLLAMA_TIMEOUT_SEC: ${OLLAMA_TIMEOUT_SEC:-900}
       ANALYZE_MAX_RUNTIME_SEC: ${ANALYZE_MAX_RUNTIME_SEC:-}
+      ANTHROPIC_MAX_TOKENS: ${ANTHROPIC_MAX_TOKENS:-4096}
       ANTHROPIC_BATCH_POLL_SEC: ${ANTHROPIC_BATCH_POLL_SEC:-30}
       ANTHROPIC_BATCH_MAX_WAIT_SEC: ${ANTHROPIC_BATCH_MAX_WAIT_SEC:-3600}
       # The only service that gets the key. From .env or the deploy shell's
@@ -2286,12 +2361,13 @@ services:
       # quota only oversubscribe it. 3 threads for the default 3.0 CPUs.
       WHISPER_THREADS: ${WHISPER_THREADS:-3}
       STT_ENGINE_EN: ${STT_ENGINE_EN:-whisper}
-      PREFER_WHISPER: ${PREFER_WHISPER:-0}
-      AUTO_CAPTION_FALLBACK: ${AUTO_CAPTION_FALLBACK:-1}
       CAPTIONS_CHECK_TIMEOUT_SEC: ${CAPTIONS_CHECK_TIMEOUT_SEC:-30}
       MAX_ATTEMPTS_TRANSCRIBE: ${MAX_ATTEMPTS_TRANSCRIBE:-2}
       AUDIO_KEEP: ${AUDIO_KEEP:-1}
       AUDIO_MAX_GB: ${AUDIO_MAX_GB:-20}
+      AUDIO_TTL_DAYS: ${AUDIO_TTL_DAYS:-30}
+      AUDIO_MIN_FREE_GB: ${AUDIO_MIN_FREE_GB:-2}
+      AUDIO_MIN_FREE_PCT: ${AUDIO_MIN_FREE_PCT:-5}
     volumes:
       - audio:/data/audio
       - whisper-models:/models
@@ -2589,6 +2665,13 @@ curl -s 'localhost:8080/api/ops/jobs?state=dead' | jq
 The transcriber is in the rollout command because it builds the `analyze` key
 from its own `PROMPT_VERSION`; left on the old value it keeps enqueueing
 old-version jobs (the planner re-keys them, but only after a delay).
+
+For a summarizer switch (#435) use
+`SUMMARIZER=free docker compose up -d planner analyzer transcriber`, the
+transcriber included because it builds the key from `SUMMARIZER`. Expect
+old-key `analyze` jobs older than 24 hours to show as `dead` with
+"superseded: SUMMARIZER is now free" within one `POLL_INTERVAL_SEC`, and a
+replacement to appear at the live key through the sweep.
 
 ### 11.7 Development overlay
 

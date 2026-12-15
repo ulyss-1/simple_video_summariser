@@ -1,7 +1,11 @@
 """The ``channel_info`` planner task (issue #446).
 
-Fills and refreshes each active channel's logo and YouTube video count for the
-Channels page, never on a request path. One tick looks at active channels whose
+Fills and refreshes each active channel's logo, YouTube video count and YouTube
+title (#456) for the Channels page, never on a request path. The title comes from
+the same channel-tab call as the logo; an unknown or blank one keeps the stored
+title, a changed one overwrites ``channels.title`` only (never ``custom_title``,
+#449) and logs ``channel_info.title_changed``. Unfollowed channels are not
+refreshed. One tick looks at active channels whose
 ``info_attempted_at`` is NULL or older than ``max_age_sec``, never-attempted
 first and then the oldest attempt, at most ``batch_size`` of them, and starts no
 new one after ``budget_sec`` on the injected monotonic ``clock`` (the planner
@@ -71,12 +75,20 @@ def run_channel_info(
             info = ChannelInfo(None, None)
         try:
             with conn.transaction():
-                record_channel_info(
+                written = record_channel_info(
                     conn,
                     channel_id,
                     now=now(),
                     logo=info.logo,
                     video_count=info.video_count,
+                    title=info.title,
+                )
+            if written.title_changed:
+                _log.info(
+                    "channel_info.title_changed",
+                    channel_id=channel_id,
+                    old_title=written.old_title,
+                    new_title=info.title,
                 )
         except Exception as exc:  # noqa: BLE001
             _log.warning(

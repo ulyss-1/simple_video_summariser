@@ -12,15 +12,18 @@ import json
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg_pool import PoolTimeout
 
 from adapters.youtube.channel_resolver import ResolvedChannel
 from common.config import get_settings
+from common.db import _SafeConnection
 from common.errors import (
     PermanentSourceError,
     RateLimitedError,
@@ -80,12 +83,62 @@ def resolver() -> FakeResolver:
     return FakeResolver()
 
 
-@pytest.fixture
-def api(dsn: str, logs: LogSink, resolver: FakeResolver) -> Iterator[TestClient]:
+POOL_READY_DEADLINE_SEC = 30
+
+
+@contextmanager
+def _running_api(resolver: FakeResolver) -> Iterator[TestClient]:
+    """The app under its lifespan; the pool is opened with ``wait=False`` (#95)."""
     app = create_app()
     app.dependency_overrides[get_channel_resolver] = lambda: resolver
     with TestClient(app) as client:
         yield client
+
+
+def _wait_for_pool(client: TestClient) -> None:
+    try:
+        client.app.state.pool.wait(timeout=POOL_READY_DEADLINE_SEC)  # type: ignore[attr-defined]
+    except PoolTimeout:
+        pytest.fail(f"the API pool never connected within {POOL_READY_DEADLINE_SEC} s")
+
+
+@pytest.fixture
+def api(dsn: str, logs: LogSink, resolver: FakeResolver) -> Iterator[TestClient]:
+    """A client whose pool has made its first connection (#439).
+
+    The lifespan opens the pool without waiting, and the fast-test conftest
+    bounds a checkout at 0.2 s, so a request sent before the first connect is
+    answered 503. Wait on the observable condition, with a bounded deadline.
+    """
+    with _running_api(resolver) as client:
+        _wait_for_pool(client)
+        yield client
+
+
+def _submit(api: TestClient, status: int) -> None:
+    """``POST /videos`` for ``VID``, naming the response if the status is not ``status``."""
+    response = api.post("/videos", json={"url": VID})
+    assert response.status_code == status, response.text
+
+
+@pytest.fixture
+def held_first_connect(monkeypatch: pytest.MonkeyPatch) -> Iterator[threading.Event]:
+    """Holds every pool connect until the returned event is set (#439).
+
+    Patches ``_SafeConnection.connect``, which the pool's background worker
+    calls, so the pool exists but has no connection: the state of an API that
+    has just started on a slow runner.
+    """
+    release = threading.Event()
+    real_connect = _SafeConnection.connect.__func__  # type: ignore[attr-defined]
+
+    def held(cls: type, *args: Any, **kwargs: Any) -> Any:
+        assert release.wait(POOL_READY_DEADLINE_SEC), "the held connect was never released"
+        return real_connect(cls, *args, **kwargs)
+
+    monkeypatch.setattr(_SafeConnection, "connect", classmethod(held))
+    yield release
+    release.set()
 
 
 def _jobs(db: psycopg.Connection[Any]) -> list[tuple[Any, ...]]:
@@ -302,6 +355,25 @@ def test_resubmitting_after_a_done_ingest_raises_the_pending_transcribe(
     ]
 
 
+def test_a_request_before_the_pool_connects_is_a_503_and_writes_nothing(
+    dsn: str,
+    db: psycopg.Connection[Any],
+    logs: LogSink,
+    resolver: FakeResolver,
+    held_first_connect: threading.Event,
+) -> None:
+    """The mechanism behind #439: no pooled connection yet means 503, not a no-op."""
+    with _running_api(resolver) as client:
+        response = client.post("/videos", json={"url": VID})
+
+        assert response.status_code == 503
+        assert _counts(db) == (0, 0, 0)
+
+        held_first_connect.set()
+        _wait_for_pool(client)
+        _submit(client, 202)
+
+
 def test_resubmitting_after_a_dead_ingest_still_raises_other_pending_jobs(
     api: TestClient, db: psycopg.Connection[Any]
 ) -> None:
@@ -311,7 +383,7 @@ def test_resubmitting_after_a_dead_ingest_still_raises_other_pending_jobs(
     queue.enqueue("analyze", VID, dedupe_key="v1:fake", priority=-5)
     db.execute("UPDATE jobs SET state = 'dead' WHERE id = %s", (ingest,))
 
-    api.post("/videos", json={"url": VID})
+    _submit(api, 200)
 
     assert db.execute("SELECT kind, priority FROM jobs ORDER BY id").fetchall() == [
         ("ingest", 0),
@@ -322,7 +394,7 @@ def test_resubmitting_after_a_dead_ingest_still_raises_other_pending_jobs(
 def test_resubmitting_when_everything_is_already_interactive_changes_no_row(
     api: TestClient, db: psycopg.Connection[Any]
 ) -> None:
-    api.post("/videos", json={"url": VID})
+    _submit(api, 202)
     PostgresQueue(db).enqueue("transcribe", VID, priority=PRIORITY_INTERACTIVE + 5)
     before = db.execute("SELECT * FROM jobs ORDER BY id").fetchall()
 
@@ -339,7 +411,7 @@ def test_another_videos_pending_jobs_are_not_raised(
     PostgresQueue(db).enqueue("ingest", VID, priority=0)
     PostgresQueue(db).enqueue("ingest", DASH, priority=-10)
 
-    api.post("/videos", json={"url": VID})
+    _submit(api, 200)
 
     assert db.execute("SELECT video_id, priority FROM jobs ORDER BY id").fetchall() == [
         (VID, PRIORITY_INTERACTIVE),
@@ -377,11 +449,11 @@ def test_an_invalid_submission_never_calls_raise_priority(
 def test_a_resubmission_raises_through_the_interactive_constant(
     api: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    api.post("/videos", json={"url": VID})
+    _submit(api, 202)
     calls: list[tuple[Any, ...]] = []
     _spy_raise_priority(monkeypatch, calls)
 
-    api.post("/videos", json={"url": VID})
+    _submit(api, 200)
 
     assert calls == [(VID, PRIORITY_INTERACTIVE)]
 

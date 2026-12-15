@@ -2863,6 +2863,20 @@
             ],
             "title": "Channel Id"
           },
+          "channel_match": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpanOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Match"
+          },
           "channel_title": {
             "anyOf": [
               {
@@ -2896,6 +2910,7 @@
             "items": {
               "enum": [
                 "title",
+                "channel",
                 "analysis",
                 "transcript"
               ],
@@ -2964,7 +2979,8 @@
           "unavailable",
           "transcript_source",
           "matched_in",
-          "excerpts"
+          "excerpts",
+          "channel_match"
         ],
         "title": "SearchResult",
         "type": "object"
