@@ -98,6 +98,21 @@ async function stubApi(
         }),
       );
     }
+    if (url.pathname === `/api/channels/${A}`)
+      return route.fulfill(
+        json({
+          channel_id: A,
+          title: names.a,
+          active: true,
+          added_at: "2026-09-01T00:00:00Z",
+          monitor_from: "2026-09-01T00:00:00Z",
+          video_count: 10,
+        }),
+      );
+    if (url.pathname.startsWith(`/api/channels/${A}/catalog`))
+      return route.fulfill(
+        json({ channel_id: A, limit: 50, total_count: 0, items: [] }),
+      );
     return route.fulfill({
       status: 404,
       contentType: "application/json",
@@ -311,3 +326,68 @@ test.describe("deep links", () => {
     await expect(page).toHaveURL(/\/search\?q=first$/);
   });
 });
+
+// #478: "Search this channel" links open the Search page limited to a channel.
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`search links, 360px, ${colorScheme}`, () => {
+    test.use({ viewport: { width: 360, height: 800 }, colorScheme });
+
+    test("Channels row and catalog header open /search?channel= without a search request", async ({
+      page,
+    }) => {
+      const stub = await stubApi(page, { a: "Acme Labs", b: LONG_NAME });
+      let searchRequests = 0;
+      page.on("request", (r) => {
+        if (new URL(r.url()).pathname === "/api/search") searchRequests++;
+      });
+
+      const expectTarget = async (link: ReturnType<Page["getByRole"]>) => {
+        await expect(link).toBeVisible();
+        await expect
+          .poll(async () => {
+            const box = await link.boundingBox();
+            return box !== null && box.width >= 44 && box.height >= 44;
+          })
+          .toBe(true);
+        const colours = await link.evaluate((el) => ({
+          text: getComputedStyle(el).color,
+          bg: getComputedStyle(document.body).backgroundColor,
+        }));
+        expect(colours.text).not.toBe(colours.bg);
+      };
+      const landed = async () => {
+        await expect(page).toHaveURL(new RegExp(`/search\\?channel=${A}$`));
+        await expect(chip(page)).toContainText("Channel: Acme Labs");
+        await expect(
+          page.getByText("Search what was said in processed videos"),
+        ).toBeVisible();
+      };
+
+      await page.goto("/channels");
+      const rowLink = page.getByRole("link", {
+        name: "Search this channel: Acme Labs",
+      });
+      await expectTarget(rowLink);
+      // The long-named second row wraps its actions inside the card.
+      await expect(
+        page.getByRole("link", { name: `Search this channel: ${LONG_NAME}` }),
+      ).toBeVisible();
+      await noHorizontalOverflow(page);
+      await rowLink.click();
+      await landed();
+
+      await page.goto(`/channels/${A}/catalog`);
+      const headerLink = page.getByRole("link", { name: "Search this channel" });
+      await expectTarget(headerLink);
+      await expectTarget(
+        page.getByRole("link", { name: "Videos from this channel" }),
+      );
+      await noHorizontalOverflow(page);
+      await headerLink.click();
+      await landed();
+
+      expect(searchRequests).toBe(0);
+      expect(stub.seen).toEqual([]);
+    });
+  });
+}

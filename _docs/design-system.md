@@ -229,6 +229,10 @@ and an app footer.
   a transcript exists; 2 or more analyses exist; an analysis exists.
 - Sub-pages link back with text links: "Back to video" (Transcript), "Video
   details" (Compare), "Back to Library" (404 pages).
+- "Search this channel" entry points (#478): plain links built by `searchChannelHref(ids)`
+  (`/search?channel=A[&channel=B]`, no `q`) in the Library's "Active filters" group, on each
+  Channels row and in the catalog header line. Real `<a>`, no request until a query is
+  submitted; "Search these channels" in the Library group when several are ticked.
 
 ### 7.3 URL is the state
 
@@ -262,6 +266,9 @@ Query owns server state; there is no global client-state store.
   `Channel: <strong>{name}</strong>` and a `Remove channel filter` button (accessible name
   `Remove channel filter: {name}`); removing a chip moves focus to the `Results` heading, or to the
   search box when there is no query.
+- The Library's "Active filters" group also holds the search link (#478): "Search this channel"
+  with one channel ticked, "Search these channels" with several, after "Manage channel". Both
+  are `.link-target` (inline-flex, 44 px high).
 
 - **Add several videos (#240).** Under the single add form, a disclosure
   button `Add several videos` (`aria-expanded`, collapsed by default, §7.8)
@@ -485,6 +492,11 @@ keeps the confirmation open with a `role="alert"` and a fixed text. The Library'
 "Active filters" group shows a "Manage channel" link to the channel's page next to
 Clear.
 
+The header line (`Channel {id} · Videos from this channel · Search this channel · Add another
+channel`, #478) links to `/search?channel={id}`, also for a channel that is not followed, and
+not on the "Channel not found" page. "Videos from this channel" and "Search this channel" are
+`.link-target` (44 px high).
+
 ### 7.15 Channels page (#447)
 
 `/channels` (and `/channels/`) lists every channel in the library, followed or not:
@@ -523,7 +535,9 @@ narrow widths):
   otherwise);
 - actions, each with the title in its accessible name: an "Open" link to the catalog
   (`aria-label="Open {title}"`), "Unfollow {title}" for a followed channel or "Follow {title}"
-  for an unfollowed one, and "Delete {title}"; all at least 44x44 px.
+  for an unfollowed one, and "Delete {title}"; all at least 44x44 px. A "Search this channel" link
+  (`aria-label="Search this channel: {title}"`, #478) follows "Open", to `/search?channel={id}`; it is
+  shown for followed and unfollowed rows and in edit-name or confirmation mode (it mutates nothing).
 
 Edit name (#449, migration `0028`). Each row has an "Edit name" button
 (`aria-label="Edit name of {title}"`, text label). It replaces the `<strong>` and badge with an inline form

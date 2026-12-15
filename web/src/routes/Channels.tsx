@@ -37,6 +37,8 @@ import {
   type ChannelsState,
 } from "../lib/channels";
 
+import { searchChannelHref } from "../lib/search";
+
 type Confirmation = "unfollow" | "delete";
 
 interface OpenConfirmation {
@@ -380,6 +382,13 @@ function ChannelRow({
             aria-label={`Open ${title}`}
           >
             Open
+          </Link>
+          <Link
+            className="btn"
+            to={searchChannelHref([channelId])}
+            aria-label={`Search this channel: ${title}`}
+          >
+            Search this channel
           </Link>
           {item.active ? (
             <button
