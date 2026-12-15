@@ -1532,6 +1532,7 @@ web/src/
   Recently deleted (#466 item 1) follows the same pattern with the narrower switch `NARROW_LAYOUT_QUERY` (`(min-width: 640px)`,
   `lib/useMediaQuery.ts`, the only place that literal is written): one card per tombstone below 640 px, the table from there up; the
   per-row state (confirming, done, conflict, busy, error) lives in the list component so crossing 640 px keeps an open confirmation.
+  The Ops queue depth (#466 item 2) uses the same 640 px switch: one card per kind (kind, then a `<dl>` of every state, `dead` last, unknown kinds and states included), the table from 640 px up; the region keeps its label "Queue depth by kind", and the card list has no `tabIndex`.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

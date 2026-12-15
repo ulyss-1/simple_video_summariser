@@ -139,17 +139,17 @@ In print (`@media print`), links take the text colour and lose their underline.
   grid, flex or gap anywhere in the SPA.
 - **Layout:** normal document flow. The only sized element is the player
   (100% wide, 16:9). There is no max width, so lines run the full window width.
-- **Responsive:** no CSS width media queries. Ops jobs and Recently deleted are the
-  tables with a narrow layout. Recently deleted (#466) is a list of cards below 640 px, chosen by
+- **Responsive:** no CSS width media queries. Ops jobs, Recently deleted and the Ops queue depth are the
+  tables with a narrow layout. Recently deleted and the Ops queue depth (#466) are lists of cards below 640 px, chosen by
   `useMediaQuery(NARROW_LAYOUT_QUERY, true)` with `NARROW_LAYOUT_QUERY = '(min-width: 640px)'` exported
   from `lib/useMediaQuery.ts`, the one place that literal is written (a source-scan test pins it; the
-  other tables of #466 import it as they get their cards). Ops jobs (#462, #465): below 1152 px it is a list of cards, chosen in JavaScript by
+  other tables of #466 import it as they get their cards; the queue depth has one card per kind, a heading and a `<dl>` pending, running, done, dead, so `dead` is on screen at 360 and 320 px; its region keeps the label "Queue depth by kind" and loses `tabIndex` because nothing scrolls). Ops jobs (#462, #465): below 1152 px it is a list of cards, chosen in JavaScript by
   `useMediaQuery(WIDE_QUERY, true)` with `WIDE_QUERY = '(min-width: 1152px)'` exported from
   `lib/ops.ts` (`lib/useMediaQuery.ts`, `window.matchMedia` through `useSyncExternalStore`;
   without `matchMedia` it returns the table, as in jsdom). 1152 px is `--content-width`
   (72rem), the width where the page column stops growing; the query string is the single
   literal, there is no CSS media query. Compare and the other wide tables still scroll inside
-  their region and can overflow a phone (#466, items 2 to 7 still open).
+  their region and can overflow a phone (#466, items 3 to 7 still open).
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
 
@@ -178,6 +178,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `SearchForm`, `ResultItem`, `TimestampLink` | `Search.tsx` | `TimestampLink` is a `<Link aria-label="Open at M:SS"><time>`, the link form of a timestamp for pages with no player (#129 will take it over) |
 | `Picker`, `Notices`, `SideBySide`, `Aligned`, `Details` | `Compare.tsx` | Two-column comparison tables |
 | `Filters`, `JobsList`, `JobItem` | `Ops.tsx` | Filter selects; the jobs region. `JobsList` holds per-job state (confirmations, expanded error, request in flight) and picks the layout; `JobItem` is a `<tr>` (1152 px and up) or an `<li>` card (below), with the inline retry / cancel confirmations and the error disclosure in the same place in both (#462) |
+| `DepthList` | `Ops.tsx` | The queue-depth region: a table from 640 px up (`NARROW_LAYOUT_QUERY`), one `<li>` card per kind below it (kind as heading, a `<dl>` with every state, `dead` last), reusing the `.ops__job` / `.ops__facts` rules; the Ops jobs list keeps its own 1152 px switch (#466) |
 | `DeletedList`, `DeletedItem` | `RecentlyDeleted.tsx` | The deleted-videos region. `DeletedList` holds per-row state (confirming, done, conflict, busy, error) and picks the layout with `NARROW_LAYOUT_QUERY`; `DeletedItem` is a `<tr>` (640 px and up) or an `<li>` card (below), the restore confirmation in the same place in both (#466) |
 | `JobProgress` | `components/JobProgress.tsx` | Ops "Progress" column and the video page (#245). Transcribe jobs only: running shows `NN%`, a native `<progress>`, "Elapsed …" and "about N min left" (plus "(rough)" when the estimate rests on the default RTF); pending shows "estimated about N min"; every other kind and state renders nothing. If `updated_at` is 90 s old or more while running, the ETA is replaced by `<strong role="status">no update for N min</strong>` (bold text: no warning colour exists until #124) |
 | `Segments` | `Transcript.tsx` | Numbered `<ol start>` of segments with pagination |
