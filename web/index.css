@@ -1146,8 +1146,9 @@ mark {
 }
 
 /* Cards instead of tables. Jobs below 1152 px (#462, #465): one card per job instead
- * of a ten-column table. Recently deleted below 640 px (#466) shares these rules under
- * its own .deleted__* names (its few extras are at the end of the file). The
+ * of a ten-column table. The queue depth below 640 px (#466) reuses them as they are
+ * (its one extra, .ops__depth-kind, is at the end of the file); Recently deleted
+ * shares them under its own .deleted__* names. The
  * breakpoint is the JS one (useMediaQuery); the card list is rendered
  * only then, so nothing here hides anything. Each fact is a label over its value. */
 .ops__cards,
@@ -1239,6 +1240,12 @@ mark {
 
 .ops__job pre {
   margin: var(--space-sm) 0;
+}
+
+/* Queue depth cards (#466): the kind is the heading line. */
+.ops__depth-kind {
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 /* Recently deleted cards (#466): a long or unbroken title wraps inside the card

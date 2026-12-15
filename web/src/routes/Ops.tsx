@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { KEEP_SCROLL, showListTop } from '../lib/scroll'
-import { useMediaQuery } from '../lib/useMediaQuery'
+import { NARROW_LAYOUT_QUERY, useMediaQuery } from '../lib/useMediaQuery'
 import { JobProgress } from '../components/JobProgress'
 import {
   OpsError,
@@ -34,6 +34,7 @@ import {
   parseOpsParams,
   stateBadgeClass,
   stateLabel,
+  type DepthTable,
   type OpsFilters,
   CANCEL_WAIT_SEC,
   WIDE_QUERY,
@@ -115,30 +116,7 @@ export function Ops() {
         {table !== null && (
           <>
             <p className="muted">{table.deadTotal === 0 ? 'No dead jobs' : `${table.deadTotal} dead ${table.deadTotal === 1 ? 'job' : 'jobs'}`}</p>
-            <div className="card card--flush table-scroll" role="region" aria-label="Queue depth by kind" tabIndex={0}>
-            <table className="table ops__depth">
-              <thead>
-                <tr>
-                  <th scope="col">Kind</th>
-                  {table.states.map((s) => (
-                    <th key={s} scope="col">
-                      {s}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {table.kinds.map((k) => (
-                  <tr key={k}>
-                    <th scope="row">{k}</th>
-                    {table.states.map((s) => (
-                      <td key={s}>{table.count(k, s)}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            </div>
+            <DepthList table={table} />
           </>
         )}
       </section>
@@ -233,6 +211,58 @@ export function Ops() {
         )}
       </section>
     </section>
+  )
+}
+
+/** The queue depth: a table from 640 px up (NARROW_LAYOUT_QUERY, #466), one card per kind below (or when matchMedia is missing: the table). */
+function DepthList({ table }: { table: DepthTable }) {
+  const wide = useMediaQuery(NARROW_LAYOUT_QUERY, true)
+  if (!wide) {
+    return (
+      <div className="card card--flush" role="region" aria-label="Queue depth by kind">
+        <ul className="ops__cards">
+          {table.kinds.map((k) => (
+            <li key={k} className="ops__job">
+              <p className="ops__job-head ops__depth-kind">{k}</p>
+              <dl className="ops__facts">
+                {table.states.map((s) => (
+                  <div key={s} className="ops__fact">
+                    <dt>{s}</dt>
+                    <dd>{table.count(k, s)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
+  return (
+    <div className="card card--flush table-scroll" role="region" aria-label="Queue depth by kind" tabIndex={0}>
+      <table className="table ops__depth">
+        <thead>
+          <tr>
+            <th scope="col">Kind</th>
+            {table.states.map((s) => (
+              <th key={s} scope="col">
+                {s}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.kinds.map((k) => (
+            <tr key={k}>
+              <th scope="row">{k}</th>
+              {table.states.map((s) => (
+                <td key={s}>{table.count(k, s)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
