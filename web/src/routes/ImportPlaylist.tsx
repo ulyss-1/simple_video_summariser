@@ -23,7 +23,9 @@ import {
   type PlaylistListing,
 } from "../lib/playlist";
 import { countLabel, toggleInSet } from "../lib/selection";
+import { NARROW_LAYOUT_QUERY, useMediaQuery } from "../lib/useMediaQuery";
 import { parseVideoId } from "../lib/videoId";
+import { CatalogCard, CatalogCards } from "../components/CatalogCard";
 
 /** A `url` search param that is worth sending, or null (7.3: invalid params are dropped). */
 function parseUrlParam(raw: string | null): string | null {
@@ -151,6 +153,8 @@ function Listing({ url, listing }: { url: string; listing: PlaylistListing }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [rows, setRows] = useState<ResultRow[] | null>(null);
+  // A table from 640 px up, stacked cards below; no matchMedia means the table (#466).
+  const wide = useMediaQuery(NARROW_LAYOUT_QUERY, true);
   const mutation = useSubmitVideosBatch();
   const refetchPlaylist = useRefetchPlaylist(url);
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -345,37 +349,16 @@ function Listing({ url, listing }: { url: string; listing: PlaylistListing }) {
             )}
           </div>
 
-          <div className="table-scroll">
-            <table className="table catalog-table">
-              <caption className="muted">
-                Playlist videos, in playlist order
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Select</th>
-                  <th scope="col">Title</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {entries.map((entry, index) => (
-                  <EntryRow
-                    key={entry.video_id}
-                    entry={entry}
-                    index={index}
-                    checked={!entry.known && selected.has(entry.video_id)}
-                    disabled={pending}
-                    queuedHere={queuedHere.has(entry.video_id)}
-                    onToggle={() =>
-                      changeSelection((current) =>
-                        toggleInSet(current, entry.video_id),
-                      )
-                    }
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <EntryRows
+            wide={wide}
+            entries={entries}
+            selected={selected}
+            disabled={pending}
+            queuedHere={queuedHere}
+            onToggle={(id) =>
+              changeSelection((current) => toggleInSet(current, id))
+            }
+          />
         </>
       )}
 
@@ -407,55 +390,39 @@ function Listing({ url, listing }: { url: string; listing: PlaylistListing }) {
   );
 }
 
-function EntryRow({
-  entry,
-  index,
-  checked,
+/** The listing: a table from 640 px up, one card per video below (#466). */
+function EntryRows({
+  wide,
+  entries,
+  selected,
   disabled,
   queuedHere,
   onToggle,
 }: {
-  entry: PlaylistEntry;
-  index: number;
-  checked: boolean;
+  wide: boolean;
+  entries: readonly PlaylistEntry[];
+  selected: ReadonlySet<string>;
   disabled: boolean;
-  queuedHere: boolean;
-  onToggle: () => void;
+  queuedHere: ReadonlySet<string>;
+  onToggle: (videoId: string) => void;
 }) {
-  const name = entryName(entry);
-  const deleted = entry.processing_status === "deleted";
-  const href = deleted ? null : canonicalVideoUrl(entry.video_id);
-  const classes = [
-    "catalog-row",
-    index % 2 === 0 ? "catalog-row--even" : "catalog-row--odd",
-    checked ? "catalog-row--selected" : "",
-    entry.known ? "catalog-row--known" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return (
-    <tr className={classes}>
-      <td>
-        <input
-          type="checkbox"
-          aria-label={`Select ${name}`}
-          checked={checked}
-          disabled={entry.known || disabled}
-          onChange={onToggle}
-        />
-      </td>
-      <th scope="row" className="catalog-title">
-        {href === null ? (
-          name
-        ) : (
-          <a href={href} target="_blank" rel="noopener noreferrer">
-            {name}
-          </a>
-        )}
-      </th>
-      <td>
+  const row = (entry: PlaylistEntry, index: number) => {
+    const name = entryName(entry);
+    const checked = !entry.known && selected.has(entry.video_id);
+    const deleted = entry.processing_status === "deleted";
+    const href = deleted ? null : canonicalVideoUrl(entry.video_id);
+    const rowClass = [
+      "catalog-row",
+      index % 2 === 0 ? "catalog-row--even" : "catalog-row--odd",
+      checked ? "catalog-row--selected" : "",
+      entry.known ? "catalog-row--known" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const status = (
+      <>
         {entry.known
-          ? knownEntryLabel(entry, queuedHere)
+          ? knownEntryLabel(entry, queuedHere.has(entry.video_id))
           : checked
             ? "New · Selected"
             : "New"}
@@ -467,11 +434,72 @@ function EntryRow({
             </span>
           </>
         )}
-      </td>
-    </tr>
+      </>
+    );
+    if (!wide) {
+      return (
+        <CatalogCard
+          key={entry.video_id}
+          name={name}
+          href={href}
+          checked={checked}
+          disabled={entry.known || disabled}
+          rowClass={rowClass}
+          onToggle={() => onToggle(entry.video_id)}
+          facts={[{ label: "Status", value: status }]}
+        />
+      );
+    }
+    return (
+      <tr key={entry.video_id} className={rowClass}>
+        <td>
+          <input
+            type="checkbox"
+            aria-label={`Select ${name}`}
+            checked={checked}
+            disabled={entry.known || disabled}
+            onChange={() => onToggle(entry.video_id)}
+          />
+        </td>
+        <th scope="row" className="catalog-title">
+          {href === null ? (
+            name
+          ) : (
+            <a href={href} target="_blank" rel="noopener noreferrer">
+              {name}
+            </a>
+          )}
+        </th>
+        <td>{status}</td>
+      </tr>
+    );
+  };
+  if (!wide) {
+    return (
+      <CatalogCards label="Playlist videos">{entries.map(row)}</CatalogCards>
+    );
+  }
+  return (
+    <div
+      className="table-scroll"
+      role="region"
+      aria-label="Playlist videos"
+      tabIndex={0}
+    >
+      <table className="table catalog-table">
+        <caption className="muted">Playlist videos, in playlist order</caption>
+        <thead>
+          <tr>
+            <th scope="col">Select</th>
+            <th scope="col">Title</th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody>{entries.map(row)}</tbody>
+      </table>
+    </div>
   );
 }
-
 function ResultText({ row }: { row: ResultRow }) {
   const id = parseVideoId(row.videoId) ?? row.videoId;
   const open = (

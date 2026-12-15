@@ -151,12 +151,16 @@ In print (`@media print`), links take the text colour and lose their underline.
   literal, there is no CSS media query. Compare (#466 item 3) uses the 640 px switch too: below it each table of the
   page is a stack, per row a `<li>` headed by the time window or field name, then a `<dl>` with A's cell over B's under
   the wide header text (`Analysis A (<label>)`, `Analysis B (<label>)`), so B and its Seek buttons are on screen; the
-  TL;DR, Speakers and Topics tables become one such `<dl>`; the regions keep their labels and lose `tabIndex`. The other
+  TL;DR, Speakers and Topics tables become one such `<dl>`; the regions keep their labels and lose `tabIndex`.
   Library (#466 item 4) uses the 640 px switch as well: below it each video is a card (the select box and the title link
   as the heading line, then a `<dl>` Channel, Published, Status, Transcript), the four sort buttons sit in a
   `role="group" aria-label="Sort"` above the list, and the region keeps its label "Videos" and loses `tabIndex`; the table
-  cells are tuned so it fits 640 px. The other wide tables (catalog, playlist import, Ops channels needing attention) still
-  scroll inside their region and can overflow a phone (#466, items 5 to 7 still open).
+  cells are tuned so it fits 640 px.
+  The channel catalog and the playlist import (#466 item 5) use it too: below 640 px each row is a card (the select box and
+  the title link as the heading line, then a `<dl>` Description, Published, Status for the catalog and Status alone for the
+  playlist), in the same labelled regions "Channel uploads" and "Playlist videos", which lose `tabIndex` in cards and gain
+  `role="region"`, the label and `tabIndex={0}` on the wide table's wrapper (they had none, so a keyboard could not scroll
+  them). The other wide table (Ops channels needing attention) can still break words on a phone (#466, items 6 and 7 open).
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
 
@@ -187,6 +191,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `Picker`, `Notices`, `SideBySide`, `Aligned`, `Details` | `Compare.tsx` | Two-column comparison tables from 640 px up; below it (`NARROW_LAYOUT_QUERY`, #466) the same regions hold stacked blocks: `Aligned` and `Details` one `<li class="compare__card">` per row (heading line, then `Stack`, a `<dl>` of A over B, each `<dt>` the table's header text), `SideBySide` the `Stack` alone. `Picker`, `Notices` and the one-run fallback do not change. The seek buttons keep their 44 px hit area |
 | `Filters`, `JobsList`, `JobItem` | `Ops.tsx` | Filter selects; the jobs region. `JobsList` holds per-job state (confirmations, expanded error, request in flight) and picks the layout; `JobItem` is a `<tr>` (1152 px and up) or an `<li>` card (below), with the inline retry / cancel confirmations and the error disclosure in the same place in both (#462) |
 | `Library`, `SortButton`, `ChannelCell`, `StatusBadge`, `TranscriptCell` | `Library.tsx` | The videos region: the table from 640 px up (`NARROW_LAYOUT_QUERY`), below it one `<li class="library__card">` per video and a "Sort" group of the same four `SortButton`s the table headers hold (`SortHeader` is `<th aria-sort>` around one). Selection and the delete confirmation live in `Library`, above the switch (#466) |
+| `CatalogCard`, `CatalogCards` | `components/CatalogCard.tsx` | One catalog or playlist row as `<li class="catalog__card catalog-row--*">` (select box in a 44 x 44 px label, title link, then a `<dl>`) and the labelled region around the `<ul>`; used by `ChannelCatalog.tsx` (`CatalogRows`) and `ImportPlaylist.tsx` (`EntryRows`) below 640 px (`NARROW_LAYOUT_QUERY`, #466). The expanded descriptions and the selection live above the switch |
 | `DepthList` | `Ops.tsx` | The queue-depth region: a table from 640 px up (`NARROW_LAYOUT_QUERY`), one `<li>` card per kind below it (kind as heading, a `<dl>` with every state, `dead` last), reusing the `.ops__job` / `.ops__facts` rules; the Ops jobs list keeps its own 1152 px switch (#466) |
 | `DeletedList`, `DeletedItem` | `RecentlyDeleted.tsx` | The deleted-videos region. `DeletedList` holds per-row state (confirming, done, conflict, busy, error) and picks the layout with `NARROW_LAYOUT_QUERY`; `DeletedItem` is a `<tr>` (640 px and up) or an `<li>` card (below), the restore confirmation in the same place in both (#466) |
 | `JobProgress` | `components/JobProgress.tsx` | Ops "Progress" column and the video page (#245). Transcribe jobs only: running shows `NN%`, a native `<progress>`, "Elapsed …" and "about N min left" (plus "(rough)" when the estimate rests on the default RTF); pending shows "estimated about N min"; every other kind and state renders nothing. If `updated_at` is 90 s old or more while running, the ETA is replaced by `<strong role="status">no update for N min</strong>` (bold text: no warning colour exists until #124) |
@@ -486,6 +491,18 @@ changes; `--selected`, `--known` and `--failed` add an edge, never the only cue:
 
 The stripes use the existing `--color-bg` and `--color-th-bg` tokens (light theme only, as the rest of the stylesheet is for v1).
 
+Below 640 px (#466 item 5) the rows are cards (`.catalog__card`, in a region "Channel
+uploads" with no `tabIndex`): a 44 x 44 px label around the checkbox (same
+`aria-label`) and the title link as the heading line, then a `<dl>` Description
+(text and Show more, "Metadata unavailable" with Retry, or "Loading metadata…"),
+Published and Status. The `catalog-row--*` classes are on the card, so the stripe,
+the selected edge and the known and failed edges carry over, and "New · Selected",
+"Already known · …" and "Metadata unavailable" still say it in text. The selection
+and the expanded descriptions are kept in `ChannelCatalog`, above the layout switch.
+From 640 px up the table is unchanged, its wrapper is now a `role="region"` labelled
+"Channel uploads" with `tabIndex={0}`, and `.catalog-table` has `min-width: 38rem`
+(it was 48rem), so it no longer scrolls at 640 px with ordinary text.
+
 #### Channel section and its two actions (#340)
 
 Above the range buttons, a `<section class="card" aria-labelledby>` with
@@ -646,7 +663,9 @@ videos`, and a table (`Select`, `Title`, `Status`) on the catalog row classes:
 new entries have a checkbox (`aria-label="Select {title}"`, the video ID without a
 title); known ones have it disabled and `Already known · {status}`; a tombstone
 reads `Already known · Deleted` plus `Deleted · restore it from Recently deleted`
-and has no link. An empty playlist reads `This playlist has no videos`.
+and has no link. An empty playlist reads `This playlist has no videos`. Below 640 px
+(#466 item 5) the entries are the catalog's cards, a `<dl>` with Status only, in a region
+"Playlist videos"; the table's wrapper is a labelled, focusable `role="region"` too.
 
 The `Selection` group (`Select all new`, `Clear selection`, `Add N selected
 videos`, polite `N selected`) is the catalog's; loading another playlist clears
