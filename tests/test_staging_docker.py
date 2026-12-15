@@ -114,3 +114,13 @@ def test_tunnel_renders_the_staging_hostname_and_a_non_prod_secret_path(
     secret = model["secrets"]["cloudflared_credentials"]["file"]
     assert secret == str(tmp_path / "creds.json")
     assert "/opt/ytdigest" not in secret
+
+
+def test_deps_image_stays_latest_and_the_runbook_calls_it_out(tmp_path: Path) -> None:
+    # IMAGE_TAG does not apply to the build-only `deps` service: a staging
+    # build on a shared daemon retags ytdigest-deps:latest. Documented exception.
+    deps = _config(tmp_path, tunnel=False)["services"]["deps"]
+    assert deps["image"] == "ytdigest-deps:latest"
+    doc = (REPO_ROOT / "_docs" / "staging.md").read_text()
+    assert "ytdigest-deps:latest" in doc
+    assert "Shared deps image" in doc

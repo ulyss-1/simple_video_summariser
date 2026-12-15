@@ -342,8 +342,8 @@ database, so it covers one deployment, not an Ollama shared with another host.
 **This host runs production only (#410).** Dev runs on the owner's WSL machine,
 never on this host, so no second compose stack shares this Ollama, these 8 CPUs
 or this 14 GB of RAM, and the per-database lock above covers everything that
-runs here. Do not start a `ytdigest-staging` stack (`_docs/staging.md`), a
-`ytdigest-dev` stack, a Whisper transcription or a
+runs here. Do not start a `ytdigest-staging` stack (`_docs/staging.md`; its
+"Where it runs" section covers a shared daemon), a `ytdigest-dev` stack, a Whisper transcription or a
 local-model analysis from a dev checkout on this host. Two stacks here would
 not exclude each other (each has its own Postgres), and two transcribers plus
 the model exceed RAM.
@@ -717,7 +717,7 @@ before sharing the hostname: until then the URL is open to anyone, and
 
 Dev on WSL (`dev-ytdigest...`) uses its own tunnel the same way, or no tunnel.
 Staging (#427) is another project with its own tunnel on the owner's WSL
-machine, never on this host: `_docs/staging.md`.
+machine, not on this host: `_docs/staging.md`.
 The k3s plan is `_docs/k3s-rollout.md` (#210).
 ---
 

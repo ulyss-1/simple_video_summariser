@@ -53,7 +53,7 @@ def command_problems(text: str) -> list[str]:
     for cmd in cmds:
         if PROJECT not in cmd:
             problems.append(f"no explicit {PROJECT}: {cmd}")
-        if " -f compose.yml" not in cmd:
+        if "-f compose.yml" not in re.findall(r"-f \S+", cmd):
             problems.append(f"no explicit -f compose.yml: {cmd}")
         if "--env-file .env.staging" not in cmd:
             problems.append(f"no --env-file .env.staging: {cmd}")
@@ -89,6 +89,14 @@ def test_checker_flags_volume_deletion_outside_teardown() -> None:
     assert any("outside the teardown" in p for p in command_problems(bad))
 
 
+def test_checker_requires_an_exact_compose_file_token() -> None:
+    bad = (
+        "```bash\ndocker compose -p ytdigest-staging --env-file .env.staging "
+        "-f compose.yml.bak ps\n```\n"
+    )
+    assert any("-f compose.yml" in p for p in command_problems(bad))
+
+
 def test_every_staging_command_is_explicit() -> None:
     text = DOC.read_text()
     assert len(_commands(text)) >= 8
@@ -110,11 +118,14 @@ def test_down_v_appears_only_in_the_teardown_section() -> None:
 
 def test_runbook_states_the_hard_rules() -> None:
     text = " ".join(DOC.read_text().split())
-    assert "Never on the prod host" in text
+    assert "Owner confirmation needed" in text
+    assert "Shared daemon (supported)" in text
+    assert "ytdigest-deps:latest" in text and "Shared deps image" in text
+    assert "the only thing" not in text
     assert (
         "The owner creates" in text or "Owner actions (agents never run these)" in text
     )
-    assert "`IMAGE_TAG`" in text and "shared Docker daemon" in text
+    assert "`IMAGE_TAG`" in text and "shared daemon" in text
     assert "None. The data is disposable" in text
     assert "staging-ytdigest.devopsdojo.click" in text
     # The runbook is linked from the host runbook.

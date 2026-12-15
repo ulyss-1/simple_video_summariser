@@ -10,10 +10,10 @@ containers, networks and volumes by name (`ytdigest-staging_pgdata`,
 ## Decisions (owner, 2026-12-15, #427)
 
 1. **Where.** The owner's WSL machine, next to `ytdigest-dev`, started from
-   `compose.yml` only (no dev overlay) with its own env file. **Never on the
-   prod host** (#410): the Whisper/LLM exclusion is per database, so two stacks
-   there would not exclude each other, and RAM and CPU would run out.
-   `ops/host/preflight.sh` does not know staging and is not changed for it.
+   `compose.yml` only (no dev overlay) with its own env file. See "Where it
+   runs" below: the same Docker daemon may also run the owner's `ytdigest`
+   stack. `ops/host/preflight.sh` does not know staging and is not changed for
+   it.
 2. **On-demand.** Started by hand for a release check, stopped afterwards. No
    standing stack, no standing tunnel.
 3. **Hostname and tunnel.** `staging-ytdigest.devopsdojo.click`, with its own
@@ -51,16 +51,53 @@ containers, networks and volumes by name (`ytdigest-staging_pgdata`,
 - **Image names.** `compose.yml` tags the three built images
   `ytdigest-{backend,whisper,web}:${IMAGE_TAG:-latest}`. Staging sets
   `IMAGE_TAG=staging-<candidate>` (never `latest`, never a bare `vX.Y.Z`).
-  Be clear about what protects what: image names are per daemon, not per
-  project. On a shared Docker daemon, such as the WSL machine's with dev on
-  `:latest`, the per-release `IMAGE_TAG` names are the only thing that keeps a
-  staging build from retagging another stack's images, and a staging stack
-  using `ytdigest-backend:latest` there would replace dev's. Prod runs on its
-  own host and daemon, so the separate host is what keeps staging from touching
-  prod's `vX.Y.Z` images; the `staging-` prefix would also keep staging's names
-  apart should the two ever share a daemon. This is why staging must not be
-  started on the prod host. The tests below fail if the example env file would
-  render `:latest` images.
+  Image names are per Docker daemon, not per project, so on a shared daemon the
+  per-release `IMAGE_TAG` names are what keep a staging build from retagging
+  the `:latest` (or `vX.Y.Z`) images that another stack's containers were
+  created from. The one exception is the build-only `deps` service, which is
+  always `ytdigest-deps:latest` (`IMAGE_TAG` does not apply to it): see
+  "Shared deps image". The tests fail if the example env file would render
+  `:latest` for the three built images, and they pin the `deps` exception.
+
+## Where it runs
+
+**Owner confirmation needed (record the answer here):** which machine serves
+production. `_docs/deploy-host.md` describes a native-Ubuntu host that runs the
+`ytdigest` release stack managed by `ops/host/deploy.sh`; the owner's `ytdigest`
+stack may instead (or also) run on the WSL machine under Docker Desktop. Until
+this line records the answer, treat the WSL machine's daemon as shared.
+
+- **Separate daemon from production.** If production runs on a different
+  machine, staging on the WSL machine shares a daemon only with dev. Never start
+  staging on a machine whose daemon runs the deploy host's production release
+  stack managed by `deploy.sh`: the Whisper/LLM exclusion is per database, so
+  two stacks there would not exclude each other, and RAM and CPU would run out.
+- **Shared daemon (supported).** If the WSL machine also runs `ytdigest` (and
+  `ytdigest-dev`), staging may run beside them, with these precautions:
+  - Own volumes (`ytdigest-staging_*`), own network names, own containers; only
+    the image names and `ytdigest-deps:latest` are shared (see above and below).
+  - `web` on `127.0.0.1:8081`, not 8080 (prod) or 5173 (dev).
+  - Summarizer: `SUMMARIZER=free` by default. With `ollama`, staging shares the
+    host's one Ollama with the running stack, and the Whisper/LLM exclusion does
+    not span two databases: do not run both analyzers or transcribers at once.
+  - RAM and CPU compete with the running stack: `WHISPER_MODEL=tiny` (or
+    `base`), a low `TRANSCRIBER_CPUS`, start only on demand and stop when done.
+
+### Shared deps image
+
+`up --build` rebuilds `ytdigest-deps:latest`, the base of the Whisper image.
+On a shared daemon that retags the name the running stack's next Whisper build
+would use. No running container is replaced (containers keep the image they were
+created from); the risk is a changed base for the next `--build` elsewhere.
+Simplest mitigation, no compose change: build staging from a commit whose
+backend dependencies match the running stack's (same `requirements.*.lock` and
+`ops/Dockerfile.backend`; then the rebuild reuses the cache and the image ID does
+not change). Check with
+`docker image inspect ytdigest-deps:latest --format '{{.Id}}'` before and after
+the first `up --build`. If it changed and the other stack must keep its old
+base, rebuild that stack's images from its own checkout the next time it is
+built, which restores the name.
+
 - **Tunnel.** One tunnel per environment, one connector per tunnel. Staging's
   credentials JSON lives only on the staging machine. Never copy prod's or
   dev's JSON there, or staging's to another machine: a second connector on one
@@ -190,8 +227,8 @@ first and check the project on the command line twice:
 docker compose -p ytdigest-staging --env-file .env.staging -f compose.yml down -v
 ```
 
-Never run it with any other project name, never without `-p`, and never on the
-prod host.
+Never run it with any other project name and never without `-p`: on a shared
+daemon a wrong project name would delete another stack's database.
 
 ## Checked by tests
 
