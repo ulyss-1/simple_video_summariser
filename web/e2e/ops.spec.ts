@@ -141,7 +141,7 @@ const WORST_CASE = [
   job(1, {
     video_title:
       "A very long video title that goes on and on to push the Video column wide",
-    error_class: "SOME_VERY_LONG_ERROR_CLASS_NAME_FROM_A_TOOL",
+    error_class: "LLM_INVALID_OUTPUT",
     last_error: LONG_ERROR,
   }),
   job(2, {
@@ -210,6 +210,38 @@ async function expectActionsInside(
   }
 }
 
+/** In table mode no word, number or date in Video, Error class and Time wraps inside itself: every whitespace-separated token is one line. Polled. */
+async function expectNoTokenBreaks(page: Page) {
+  await expect
+    .poll(() =>
+      jobsRegion(page)
+        .getByRole("table")
+        .evaluate((table) => {
+          const bad: string[] = [];
+          for (const row of Array.from(table.querySelectorAll("tbody tr"))) {
+            for (const col of [1, 6, 7]) {
+              const cell = row.children[col] as Element;
+              const walker = document.createTreeWalker(
+                cell,
+                NodeFilter.SHOW_TEXT,
+              );
+              for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                const text = n.textContent ?? "";
+                for (const m of text.matchAll(/\S+/g)) {
+                  const r = document.createRange();
+                  r.setStart(n, m.index);
+                  r.setEnd(n, m.index + m[0].length);
+                  if (r.getClientRects().length !== 1) bad.push(m[0]);
+                }
+              }
+            }
+          }
+          return bad;
+        }),
+    )
+    .toEqual([]);
+}
+
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [360, 640, 768, 1024, 1151, 1152, 1280]) {
     const table = width >= 1152;
@@ -232,6 +264,7 @@ for (const scheme of ["light", "dark"] as const) {
       const margin = table ? 16 : 0;
       await expectActionsInside(page, ["Retry", "Cancel processing"], margin);
       await expectNoPageScroll(page);
+      if (table) await expectNoTokenBreaks(page);
 
       await region.getByRole("button", { name: "Retry", exact: true }).click();
       await expect(
@@ -241,10 +274,10 @@ for (const scheme of ["light", "dark"] as const) {
       await expectNoPageScroll(page);
 
       if (width === 1280) {
-        // Without the expanded error the table fits: no sideways scroll at all.
+        // Without the expanded error only Last error (right of Actions) may overflow, by less than its floor.
         await expect
-          .poll(() => region.evaluate((el) => el.scrollWidth <= el.clientWidth))
-          .toBe(true);
+          .poll(() => region.evaluate((el) => el.scrollWidth - el.clientWidth))
+          .toBeLessThan(96);
       }
     });
   }

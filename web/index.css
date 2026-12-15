@@ -1012,6 +1012,57 @@ mark {
   white-space: nowrap;
 }
 
+/* Table mode (#465): Kind to Time never break inside a word, number, date or
+ * error class; only spaces wrap. The squeeze goes to Last error, the last column.
+ * Video is clamped to three lines (the full title is its tooltip), the State note
+ * is capped so it wraps at spaces instead of widening the column. */
+.ops__jobs td:nth-child(n + 2):nth-child(-n + 8) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.ops__jobs td:nth-child(2) a {
+  display: -webkit-box;
+  max-width: 16rem;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.ops__jobs td:nth-child(4) small {
+  display: block;
+  max-width: 8rem;
+}
+
+.ops__jobs th,
+.ops__jobs td {
+  padding-inline: 0.375rem;
+}
+
+.ops__jobs progress {
+  width: 7rem;
+}
+
+/* Last error absorbs what is left: a floor so it stays readable, the collapsed text
+ * clipped to four lines (Show full error opens all of it). */
+.ops__jobs td:nth-child(10) {
+  min-width: 9rem;
+}
+
+.ops__jobs td:nth-child(10) > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.ops__jobs td:nth-child(4) time,
+.ops__jobs td:nth-child(7) > span:first-child,
+.ops__jobs td:nth-child(8) > span {
+  white-space: nowrap;
+}
+
 /* A short verb label never breaks (.btn breaks anywhere); the cell widens
  * instead. "Show full error" sits in prose, so it may still wrap between words. */
 .ops__jobs td .btn {

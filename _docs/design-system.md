@@ -711,9 +711,12 @@ Not design decisions, just drift to fix or settle when styling lands:
   `ops__facts` / `ops__fact` (label over value, `<dt>` in `--color-muted`), and `.ops__job .btn`,
   `.ops__confirm`, `pre` rules that repeat the table's nowrap buttons and wrapping confirmation.
   From 1152 px up the table is used: `.ops__jobs` has `min-width: 72rem` (the widest region
-  there is, so it does not scroll sideways from 1184 px up), the State badge stays on one
-  line and the cancel-requested note in that cell wraps, so Actions stays well inside the
-  region. Ops jobs columns, in order: Job, Video,
+  there is), no word, number, date or error
+  class in Kind to Time breaks inside itself (only spaces wrap); the State badge stays on one line
+  and its note is capped at 8rem and wraps at spaces; Video is clamped to three lines (the full
+  title is its `title`); Progress is 7rem wide; Last error has a 9rem floor and its collapsed text
+  is clipped to four lines, so it absorbs the squeeze: with the worst case the region may scroll by
+  under 96 px, all of it right of Actions, which stays inside the region. Ops jobs columns, in order: Job, Video,
   Kind, State, Progress, Attempts, Error class, Time, Actions, Last error
   (Actions before the long error text, #461).
 - **Buttons in table cells:** a button whose label is a short verb (Retry,

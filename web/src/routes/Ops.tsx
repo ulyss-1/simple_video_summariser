@@ -595,7 +595,7 @@ function JobItem({
   const busy = ui.retrying
   const cancelBusy = ui.cancelBusy
 
-  const videoLink = <Link to={`/videos/${encodeURIComponent(j.video_id)}`}>{videoName}</Link>
+  const videoLink = <Link to={`/videos/${encodeURIComponent(j.video_id)}`} title={videoName}>{videoName}</Link>
   const state = (
     <>
       <span className={stateBadgeClass(j)}>{stateLabel(j)}</span>
