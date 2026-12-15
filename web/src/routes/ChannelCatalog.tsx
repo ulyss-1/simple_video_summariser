@@ -34,6 +34,8 @@ import { deleteConfirmText, unfollowConfirmText } from '../lib/channelConfirm'
 import { publishedDate } from '../lib/library'
 import { searchChannelHref } from '../lib/search'
 import { toggleInSet } from '../lib/selection'
+import { NARROW_LAYOUT_QUERY, useMediaQuery } from '../lib/useMediaQuery'
+import { CatalogCard, CatalogCards } from '../components/CatalogCard'
 
 /** Longer descriptions are cut to this many characters until the reader expands them. */
 const DESCRIPTION_PREVIEW_CHARS = 240
@@ -69,6 +71,10 @@ function CatalogView({ channelId }: { channelId: string }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState(false)
   const [results, setResults] = useState<BulkCatalogResponse | null>(null)
+  // Expanded descriptions live here, above the layout switch, so crossing 640 px keeps them (#466).
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  // A table from 640 px up, stacked cards below; no matchMedia means the table.
+  const wide = useMediaQuery(NARROW_LAYOUT_QUERY, true)
 
   const catalog = useChannelCatalog(channelId, shownLimit)
   const channel = useChannelDetail(channelId)
@@ -289,34 +295,17 @@ function CatalogView({ channelId }: { channelId: string }) {
           {items.length === 0 ? (
             <p>No uploads were listed for this channel.</p>
           ) : (
-            <div className="table-scroll">
-              <table className="table catalog-table">
-                <caption className="muted">Channel uploads, newest first</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Select</th>
-                    <th scope="col">Title</th>
-                    <th scope="col">Description</th>
-                    <th scope="col">Published</th>
-                    <th scope="col">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item, index) => (
-                    <CatalogRow
-                      key={item.video_id}
-                      item={item}
-                      index={index}
-                      selected={selected.has(item.video_id)}
-                      disabled={busy}
-                      retrying={retryMetadata.isPending && retryMetadata.variables === item.video_id}
-                      onToggle={() => toggle(item.video_id)}
-                      onRetry={() => retryMetadata.mutate(item.video_id)}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <CatalogRows
+              wide={wide}
+              items={items}
+              selected={selected}
+              expanded={expanded}
+              disabled={busy}
+              retryingId={retryMetadata.isPending ? (retryMetadata.variables ?? null) : null}
+              onToggle={toggle}
+              onExpand={(id) => setExpanded((current) => toggleInSet(current, id))}
+              onRetry={(id) => retryMetadata.mutate(id)}
+            />
           )}
         </>
       )}
@@ -503,101 +492,208 @@ function ChannelSection({ channelId, detail }: { channelId: string; detail: Chan
   )
 }
 
-function CatalogRow({
-  item,
-  index,
-  selected,
-  disabled,
-  retrying,
-  onToggle,
-  onRetry,
-}: {
-  item: CatalogItem
-  index: number
-  selected: boolean
+interface RowsProps {
+  wide: boolean
+  items: readonly CatalogItem[]
+  selected: ReadonlySet<string>
+  expanded: ReadonlySet<string>
   disabled: boolean
-  retrying: boolean
-  onToggle: () => void
-  onRetry: () => void
-}) {
-  const name = item.title ?? item.video_id
-  const href = canonicalVideoUrl(item.video_id)
-  const date = formatCatalogDate(item.published_at)
-  const failed = item.enrichment_state === 'failed'
-  const checked = selected && !item.known
-  const classes = [
+  retryingId: string | null
+  onToggle: (videoId: string) => void
+  onExpand: (videoId: string) => void
+  onRetry: (videoId: string) => void
+}
+
+/** The uploads: a table from 640 px up, one card per upload below (#466). */
+function CatalogRows(props: RowsProps) {
+  const { wide, items, selected, disabled } = props
+  const row = (item: CatalogItem, index: number) => {
+    const name = item.title ?? item.video_id
+    const checked = selected.has(item.video_id) && !item.known
+    const rowClass = rowClasses(item, index, checked)
+    const description = (
+      <DescriptionCell
+        item={item}
+        name={name}
+        expanded={props.expanded.has(item.video_id)}
+        retrying={props.retryingId === item.video_id}
+        onExpand={() => props.onExpand(item.video_id)}
+        onRetry={() => props.onRetry(item.video_id)}
+      />
+    )
+    const status = item.known
+      ? knownLabel(item)
+      : checked
+        ? 'New · Selected'
+        : 'New'
+    if (!wide) {
+      return (
+        <CatalogCard
+          key={item.video_id}
+          name={name}
+          href={canonicalVideoUrl(item.video_id)}
+          checked={checked}
+          disabled={item.known || disabled}
+          rowClass={rowClass}
+          onToggle={() => props.onToggle(item.video_id)}
+          facts={[
+            { label: 'Description', value: description },
+            { label: 'Published', value: <PublishedCell item={item} /> },
+            { label: 'Status', value: status },
+          ]}
+        />
+      )
+    }
+    return (
+      <tr key={item.video_id} className={rowClass}>
+        <td>
+          <input
+            type="checkbox"
+            aria-label={`Select ${name}`}
+            checked={checked}
+            disabled={item.known || disabled}
+            onChange={() => props.onToggle(item.video_id)}
+          />
+        </td>
+        <th scope="row" className="catalog-title">
+          <TitleLink name={name} href={canonicalVideoUrl(item.video_id)} />
+        </th>
+        <td className="catalog-description">{description}</td>
+        <td>
+          <PublishedCell item={item} />
+        </td>
+        <td>{status}</td>
+      </tr>
+    )
+  }
+  if (!wide)
+    return (
+      <CatalogCards label="Channel uploads">{items.map(row)}</CatalogCards>
+    )
+  return (
+    <div
+      className="table-scroll"
+      role="region"
+      aria-label="Channel uploads"
+      tabIndex={0}
+    >
+      <table className="table catalog-table">
+        <caption className="muted">Channel uploads, newest first</caption>
+        <thead>
+          <tr>
+            <th scope="col">Select</th>
+            <th scope="col">Title</th>
+            <th scope="col">Description</th>
+            <th scope="col">Published</th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody>{items.map(row)}</tbody>
+      </table>
+    </div>
+  )
+}
+
+function rowClasses(
+  item: CatalogItem,
+  index: number,
+  checked: boolean,
+): string {
+  return [
     'catalog-row',
     index % 2 === 0 ? 'catalog-row--even' : 'catalog-row--odd',
     checked ? 'catalog-row--selected' : '',
     item.known ? 'catalog-row--known' : '',
-    failed ? 'catalog-row--failed' : '',
+    item.enrichment_state === 'failed' ? 'catalog-row--failed' : '',
   ]
     .filter(Boolean)
     .join(' ')
+}
 
-  return (
-    <tr className={classes}>
-      <td>
-        <input
-          type="checkbox"
-          aria-label={`Select ${name}`}
-          checked={checked}
-          disabled={item.known || disabled}
-          onChange={onToggle}
-        />
-      </td>
-      <th scope="row" className="catalog-title">
-        {href === null ? (
-          name
-        ) : (
-          <a href={href} target="_blank" rel="noopener noreferrer">
-            {name}
-          </a>
-        )}
-      </th>
-      <td className="catalog-description">
-        {item.enrichment_state === 'done' ? (
-          <Description text={item.description} />
-        ) : failed ? (
-          <>
-            <span>Metadata unavailable</span>{' '}
-            <button
-              className="btn"
-              type="button"
-              aria-label={`Retry metadata for ${name}`}
-              disabled={retrying}
-              onClick={onRetry}
-            >
-              {retrying ? 'Retrying…' : 'Retry'}
-            </button>
-          </>
-        ) : (
-          <span className="muted">Loading metadata…</span>
-        )}
-      </td>
-      <td>
-        {item.enrichment_state === 'done' && date !== null && item.published_at !== null ? (
-          <time dateTime={item.published_at}>{date}</time>
-        ) : item.enrichment_state === 'done' ? (
-          'Date unknown'
-        ) : (
-          '—'
-        )}
-      </td>
-      <td>{item.known ? knownLabel(item) : checked ? 'New · Selected' : 'New'}</td>
-    </tr>
+function TitleLink({ name, href }: { name: string; href: string | null }) {
+  return href === null ? (
+    <>{name}</>
+  ) : (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {name}
+    </a>
   )
 }
 
-function Description({ text }: { text: string | null }) {
-  const [expanded, setExpanded] = useState(false)
+function PublishedCell({ item }: { item: CatalogItem }) {
+  const date = formatCatalogDate(item.published_at)
+  return item.enrichment_state === 'done' &&
+    date !== null &&
+    item.published_at !== null ? (
+    <time dateTime={item.published_at}>{date}</time>
+  ) : item.enrichment_state === 'done' ? (
+    <>Date unknown</>
+  ) : (
+    <>—</>
+  )
+}
+
+function DescriptionCell({
+  item,
+  name,
+  expanded,
+  retrying,
+  onExpand,
+  onRetry,
+}: {
+  item: CatalogItem
+  name: string
+  expanded: boolean
+  retrying: boolean
+  onExpand: () => void
+  onRetry: () => void
+}) {
+  if (item.enrichment_state === 'done')
+    return (
+      <Description
+        text={item.description}
+        expanded={expanded}
+        onToggle={onExpand}
+      />
+    )
+  if (item.enrichment_state === 'failed') {
+    return (
+      <>
+        <span>Metadata unavailable</span>{' '}
+        <button
+          className="btn"
+          type="button"
+          aria-label={`Retry metadata for ${name}`}
+          disabled={retrying}
+          onClick={onRetry}
+        >
+          {retrying ? 'Retrying…' : 'Retry'}
+        </button>
+      </>
+    )
+  }
+  return <span className="muted">Loading metadata…</span>
+}
+
+function Description({
+  text,
+  expanded,
+  onToggle,
+}: {
+  text: string | null
+  expanded: boolean
+  onToggle: () => void
+}) {
   const id = useId()
-  if (text === null || text.trim() === '') return <span className="muted">No description</span>
+  if (text === null || text.trim() === '')
+    return <span className="muted">No description</span>
   const long = text.length > DESCRIPTION_PREVIEW_CHARS
   return (
     <>
       <span id={id} className="catalog-description-text">
-        {long && !expanded ? `${text.slice(0, DESCRIPTION_PREVIEW_CHARS)}…` : text}
+        {long && !expanded
+          ? `${text.slice(0, DESCRIPTION_PREVIEW_CHARS)}…`
+          : text}
       </span>
       {long && (
         <>
@@ -607,7 +703,7 @@ function Description({ text }: { text: string | null }) {
             type="button"
             aria-expanded={expanded}
             aria-controls={id}
-            onClick={() => setExpanded((value) => !value)}
+            onClick={onToggle}
           >
             {expanded ? 'Show less' : 'Show more'}
           </button>
@@ -616,7 +712,6 @@ function Description({ text }: { text: string | null }) {
     </>
   )
 }
-
 function resultText(result: BulkCatalogResult): string {
   switch (result.outcome) {
     case 'queued':

@@ -1550,7 +1550,8 @@ web/src/
   Query owns the catalog and the discovery, retry and process mutations, and
   polls `GET /channels/{id}/catalog` every 5 s while any row is `pending` or
   `running`; the selected IDs are route-local state and are reconciled against
-  every response.
+  every response. Below 640 px the rows are cards (#466 item 5); the selection and
+  the expanded descriptions are route state above the layout switch.
 - **Channel controls (#340).** The catalog page loads `GET /channels/{id}`
   (`useChannelDetail`) and shows a Channel section with `Unfollow channel`
   (`POST /channels/{id}/unfollow`, `useUnfollowChannel`) and `Delete channel and its
@@ -1600,6 +1601,7 @@ web/src/
   The Ops queue depth (#466 item 2) uses the same 640 px switch: one card per kind (kind, then a `<dl>` of every state, `dead` last, unknown kinds and states included), the table from 640 px up; the region keeps its label "Queue depth by kind", and the card list has no `tabIndex`.
   Compare (#466 item 3) uses the same switch: below 640 px each of its tables (run details, TL;DR, speakers, topics, claims, quotes) is stacked blocks, per row A's cell over B's under the wide headers' text, in the same labelled regions; from 640 px up the tables are unchanged.
   The Library (#466 item 4) uses it too: one card per video below 640 px (select box and title, then Channel, Published, Status, Transcript), the table from 640 px up; the sort buttons of the headers become a "Sort" group above the cards, the region "Videos" has no `tabIndex` in cards.
+  The channel catalog and the playlist import (#466 item 5) use it as well: one card per upload or entry below 640 px (select box and title, then Description, Published, Status; Status alone for a playlist), the table from 640 px up; their regions "Channel uploads" and "Playlist videos" carry `role="region"`, the label and `tabIndex={0}` on the table and no `tabIndex` in cards.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

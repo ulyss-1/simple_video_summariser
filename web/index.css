@@ -677,23 +677,28 @@ form:not(.filters) > .input + .btn {
  * rows carry text and a native control as well; the stripe and the left edge
  * are only reinforcement.
  */
-.catalog-table .catalog-row--odd {
+.catalog-table .catalog-row--odd,
+.catalog__card.catalog-row--odd {
   background: var(--color-bg);
 }
 
-.catalog-table .catalog-row--even {
+.catalog-table .catalog-row--even,
+.catalog__card.catalog-row--even {
   background: var(--color-th-bg);
 }
 
-.catalog-table .catalog-row--selected {
+.catalog-table .catalog-row--selected,
+.catalog__card.catalog-row--selected {
   box-shadow: inset 4px 0 0 var(--color-focus);
 }
 
-.catalog-table .catalog-row--known {
+.catalog-table .catalog-row--known,
+.catalog__card.catalog-row--known {
   color: var(--color-muted);
 }
 
-.catalog-table .catalog-row--failed {
+.catalog-table .catalog-row--failed,
+.catalog__card.catalog-row--failed {
   box-shadow: inset 4px 0 0 var(--color-danger);
 }
 
@@ -715,7 +720,7 @@ form:not(.filters) > .input + .btn {
 }
 
 .catalog-table {
-  min-width: 48rem;
+  min-width: 38rem;
 }
 
 /* ---- Transcript (#130) ----
@@ -1159,7 +1164,8 @@ mark {
 .ops__cards,
 .deleted__cards,
 .compare__cards,
-.library__cards {
+.library__cards,
+.catalog__cards {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1168,7 +1174,8 @@ mark {
 .ops__job,
 .deleted__card,
 .compare__card,
-.library__card {
+.library__card,
+.catalog__card {
   padding: var(--space-md);
   border-bottom: 1px solid var(--color-border);
 }
@@ -1176,14 +1183,16 @@ mark {
 .ops__job:last-child,
 .deleted__card:last-child,
 .compare__card:last-child,
-.library__card:last-child {
+.library__card:last-child,
+.catalog__card:last-child {
   border-bottom: 0;
 }
 
 .ops__job-head,
 .deleted__head,
 .compare__head,
-.library__head {
+.library__head,
+.catalog__head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1193,7 +1202,8 @@ mark {
 
 .ops__job-head a,
 .deleted__head a,
-.library__head a {
+.library__head a,
+.catalog__head a {
   display: inline-flex;
   align-items: center;
   min-width: var(--touch-target);
@@ -1203,21 +1213,24 @@ mark {
 .ops__facts,
 .deleted__facts,
 .compare__facts,
-.library__facts {
+.library__facts,
+.catalog__facts {
   margin: 0;
 }
 
 .ops__fact + .ops__fact,
 .deleted__fact + .deleted__fact,
 .compare__fact + .compare__fact,
-.library__fact + .library__fact {
+.library__fact + .library__fact,
+.catalog__fact + .catalog__fact {
   margin-top: var(--space-sm);
 }
 
 .ops__fact dt,
 .deleted__fact dt,
 .compare__fact dt,
-.library__fact dt {
+.library__fact dt,
+.catalog__fact dt {
   color: var(--color-muted);
   font-size: 14px;
   font-weight: 600;
@@ -1226,7 +1239,8 @@ mark {
 .ops__fact dd,
 .deleted__fact dd,
 .compare__fact dd,
-.library__fact dd {
+.library__fact dd,
+.catalog__fact dd {
   margin: 0;
 }
 
@@ -1315,13 +1329,15 @@ mark {
 /* Library cards (#466): the select box and the title are the heading line; the
  * box is a label of 44 x 44 px so it is a real tap target. A long title or channel
  * name wraps inside the card; the Sort group above the list wraps onto more lines. */
-.library__head {
+.library__head,
+.catalog__head {
   flex-wrap: nowrap;
   gap: 0;
   font-weight: 600;
 }
 
-.library__select {
+.library__select,
+.catalog__select {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -1330,22 +1346,26 @@ mark {
   height: var(--touch-target);
 }
 
-.library__select input {
+.library__select input,
+.catalog__select input {
   width: 1.25rem;
   height: 1.25rem;
   margin: 0;
 }
 
-.library__title {
+.library__title,
+.catalog__title {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.library__fact dd {
+.library__fact dd,
+.catalog__fact dd {
   overflow-wrap: anywhere;
 }
 
-.library__fact dd a {
+.library__fact dd a,
+.catalog__fact dd a {
   display: inline-flex;
   align-items: center;
   min-height: var(--touch-target);
