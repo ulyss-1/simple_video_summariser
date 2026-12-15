@@ -139,8 +139,10 @@ In print (`@media print`), links take the text colour and lose their underline.
   grid, flex or gap anywhere in the SPA.
 - **Layout:** normal document flow. The only sized element is the player
   (100% wide, 16:9). There is no max width, so lines run the full window width.
-- **Responsive:** no CSS width media queries. Ops jobs, Recently deleted and the Ops queue depth are the
-  tables with a narrow layout. Recently deleted and the Ops queue depth (#466) are lists of cards below 640 px, chosen by
+- **Responsive:** no CSS width media queries. Every table of the SPA has a narrow layout: Ops jobs (below 1152 px), and,
+  below 640 px, Recently deleted, the Ops queue depth, Ops channels needing attention, Compare, the Library, the channel
+  catalog and the playlist import (#466). Re-measured in #466 item 7: no table region scrolls sideways at 360 or 320 px,
+  or, for realistic titles, at 1024 px (Ops jobs excepted, #465; see the known limits below). Recently deleted and the Ops queue depth (#466) are lists of cards below 640 px, chosen by
   `useMediaQuery(NARROW_LAYOUT_QUERY, true)` with `NARROW_LAYOUT_QUERY = '(min-width: 640px)'` exported
   from `lib/useMediaQuery.ts`, the one place that literal is written (a source-scan test pins it; the
   other tables of #466 import it as they get their cards; the queue depth has one card per kind, a heading and a `<dl>` pending, running, done, dead, so `dead` is on screen at 360 and 320 px; its region keeps the label "Queue depth by kind" and loses `tabIndex` because nothing scrolls). Ops jobs (#462, #465): below 1152 px it is a list of cards, chosen in JavaScript by
@@ -164,6 +166,15 @@ In print (`@media print`), links take the text colour and lose their underline.
   as the heading line, then a `<dl>` Conditions, Detected and, for a feed gap, Guidance), in the region "Channels needing attention table",
   which has `tabIndex={0}` on the table and none on the cards. Words wrap between words; only the `POST /api/channels/{id}/backfill`
   line may break anywhere, and a timestamp stays on one line.
+  Known limits of the table side (#466 item 7, measured at 640 px, the narrowest width where the tables are used): Compare's
+  tables sit at their `min-width` (36rem) in a 576 px region, so they have no slack there; the Library table scrolls inside
+  its region by 29 to 35 px at exactly 640 px when a row has a failed status with the longest `error_class`
+  (`LLM_INVALID_OUTPUT`), because its Channel and Status columns break between words only; the scroll is gone from about 700 px.
+  Neither is a phone width, and the region is labelled and has `tabIndex={0}`, so a keyboard can scroll it.
+  An unbroken very long title (60 characters with no spaces) still makes the wide catalog and playlist tables scroll
+  their region: catalog 402 px at 640, 274 at 768, 18 at 1024, 0 at 1280; playlist import 190 / 62 / 0 / 0 at 640 / 768 / 1024 / 1280.
+  The cards below 640 px wrap it, and realistic titles never scroll those tables from 768 px up (follow-up of #466).
+  The scrolling option lists of the filter panels (`ChannelCheckboxes`) are lists, not tables, and scroll vertically only.
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
 
@@ -800,8 +811,10 @@ Not design decisions, just drift to fix or settle when styling lands:
 - **Leftovers:** `src/App.tsx` (an `<h1>ytdigest</h1>`) is used only by its
   own test. architecture.md §9 names `ClaimList.tsx`, but the file is
   `components/ClaimItem.tsx`.
-- **Wide tables** (Compare and the others) have no narrow-screen layout; they scroll
-  sideways inside their own region. Ops jobs is the exception (#462, #465): below 1152 px it
+- **Wide tables** have a narrow layout (#466): below 640 px Recently deleted, the Ops queue depth, Ops channels needing
+  attention, Compare, the Library, the channel catalog and the playlist import are cards or stacked blocks; from 640 px up
+  they are tables, whose region scrolls sideways only when a row is wider than it (see Responsive for the measured
+  limits). Ops jobs has its own switch (#462, #465): below 1152 px it
   renders no table but a `role="region"` `aria-label="Jobs list"` holding a `<ul>` of `<li>` cards (no
   `tabIndex`, since it does not scroll). A card starts with the video link and `Job #id`, then a
   `<dl>` whose `<dt>` are the old column headers, in this order: State, Actions, Kind, Progress,
@@ -986,7 +999,7 @@ Coloured text on the tints fails WCAG AA (amber on its tint is about 2:1, green 
 
 ### Responsive behavior
 
-- **Tables on mobile:** stack columns vertically on narrow screens (Ops jobs: below 1152 px, a JavaScript query, see Responsive), or scroll horizontally with `overflow-x: auto`
+- **Tables on mobile:** stack columns vertically on narrow screens (every table below 640 px, Ops jobs below 1152 px, a JavaScript query, see Responsive); from there up the table scrolls horizontally inside its labelled region with `overflow-x: auto` only when it must
 - **Player on Transcript:** full-width at top, `16:9` aspect ratio (inline style already set)
 - **No horizontal scroll** at 360px or at 200% zoom on 1280px
 
