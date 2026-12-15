@@ -139,8 +139,12 @@ In print (`@media print`), links take the text colour and lose their underline.
   grid, flex or gap anywhere in the SPA.
 - **Layout:** normal document flow. The only sized element is the player
   (100% wide, 16:9). There is no max width, so lines run the full window width.
-- **Responsive:** no media queries. Wide tables (Ops jobs: 10 columns; Compare:
-  3 columns) can overflow on a phone. The styling issues own this.
+- **Responsive:** no CSS width media queries. Ops jobs is the one table with a
+  narrow layout (#462): below 640 px it is a list of cards, chosen in JavaScript by
+  `useMediaQuery('(min-width: 640px)', true)` (`lib/useMediaQuery.ts`, `window.matchMedia`
+  through `useSyncExternalStore`; without `matchMedia` it returns the table, as in jsdom).
+  Compare and the other wide tables still scroll inside their region and can overflow a
+  phone (#465, #466).
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
 
@@ -168,7 +172,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `NotFound` / `VideoNotFound` | `NotFound.tsx`, `VideoDetail.tsx`, `Compare.tsx`, `Transcript.tsx` | Four variants (§10) |
 | `SearchForm`, `ResultItem`, `TimestampLink` | `Search.tsx` | `TimestampLink` is a `<Link aria-label="Open at M:SS"><time>`, the link form of a timestamp for pages with no player (#129 will take it over) |
 | `Picker`, `Notices`, `SideBySide`, `Aligned`, `Details` | `Compare.tsx` | Two-column comparison tables |
-| `Filters`, `JobRow` | `Ops.tsx` | Filter selects; row with inline retry confirmation |
+| `Filters`, `JobsList`, `JobItem` | `Ops.tsx` | Filter selects; the jobs region. `JobsList` holds per-job state (confirmations, expanded error, request in flight) and picks the layout; `JobItem` is a `<tr>` (640 px and up) or an `<li>` card (below), with the inline retry / cancel confirmations and the error disclosure in the same place in both (#462) |
 | `JobProgress` | `components/JobProgress.tsx` | Ops "Progress" column and the video page (#245). Transcribe jobs only: running shows `NN%`, a native `<progress>`, "Elapsed …" and "about N min left" (plus "(rough)" when the estimate rests on the default RTF); pending shows "estimated about N min"; every other kind and state renders nothing. If `updated_at` is 90 s old or more while running, the ETA is replaced by `<strong role="status">no update for N min</strong>` (bold text: no warning colour exists until #124) |
 | `Segments` | `Transcript.tsx` | Numbered `<ol start>` of segments with pagination |
 
@@ -301,7 +305,9 @@ job #12 (transcribe) for {video}? A transcription can take hours of CPU.") with
 "Confirm retry" and "Cancel". Focus moves to "Confirm retry" when it opens and
 back to "Retry" on Cancel. Both are `disabled` while the request runs. The
 outcome is announced in an `aria-live="polite"` span in the row, or in a
-section-level live region if the row has disappeared.
+section-level live region if the row has disappeared. In the Ops card layout
+(below 640 px, #462) the confirmation sits in the card's Actions item, same texts and focus;
+the state is kept above the layout, so crossing 640 px does not close it.
 
 #### Cancel processing on the video page (#300)
 
@@ -379,7 +385,7 @@ colour or tooltip carries meaning.
 
 Ops `last_error`: the first line, cut to 200 characters with `…`, plus a
 `<button aria-expanded>` that switches between "Show full error" and "Hide".
-The expanded text is a `<pre>` (§3).
+The expanded text is a `<pre>` (§3). In an Ops card it is the Last error item, same behaviour.
 
 ### 7.9 Player and seeking
 
@@ -692,8 +698,17 @@ Not design decisions, just drift to fix or settle when styling lands:
 - **Leftovers:** `src/App.tsx` (an `<h1>ytdigest</h1>`) is used only by its
   own test. architecture.md §9 names `ClaimList.tsx`, but the file is
   `components/ClaimItem.tsx`.
-- **Wide tables** (Ops jobs, Compare) have no narrow-screen layout; they scroll
-  sideways inside their own region. Ops jobs columns, in order: Job, Video,
+- **Wide tables** (Compare and the others) have no narrow-screen layout; they scroll
+  sideways inside their own region. Ops jobs is the exception (#462): below 640 px it
+  renders no table but a `role="region"` `aria-label="Jobs list"` holding a `<ul>` of `<li>` cards (no
+  `tabIndex`, since it does not scroll). A card starts with the video link and `Job #id`, then a
+  `<dl>` whose `<dt>` are the old column headers, in this order: State, Actions, Kind, Progress,
+  Attempts, Error class, Time, Last error. Progress, Actions and Last error are omitted when empty
+  (no placeholder dash); the `<dd>` contents are the cell contents. The CSS is `ops__cards`
+  (list reset), `ops__job` (card padding and divider), `ops__job-head` (title line, 44 px link),
+  `ops__facts` / `ops__fact` (label over value, `<dt>` in `--color-muted`), and `.ops__job .btn`,
+  `.ops__confirm`, `pre` rules that repeat the table's nowrap buttons and wrapping confirmation.
+  From 640 px up the table is unchanged. Ops jobs columns, in order: Job, Video,
   Kind, State, Progress, Attempts, Error class, Time, Actions, Last error
   (Actions before the long error text, #461).
 - **Buttons in table cells:** a button whose label is a short verb (Retry,

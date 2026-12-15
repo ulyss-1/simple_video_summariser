@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { KEEP_SCROLL, showListTop } from '../lib/scroll'
+import { useMediaQuery } from '../lib/useMediaQuery'
 import { JobProgress } from '../components/JobProgress'
 import {
   OpsError,
@@ -207,35 +208,12 @@ export function Ops() {
               </p>
             )}
             {data.items.length > 0 && (
-              <div className="card card--flush table-scroll" role="region" aria-label="Jobs list" tabIndex={0}>
-              <table className="table ops__jobs">
-                <thead>
-                  <tr>
-                    <th scope="col">Job</th>
-                    <th scope="col">Video</th>
-                    <th scope="col">Kind</th>
-                    <th scope="col">State</th>
-                    <th scope="col">Progress</th>
-                    <th scope="col">Attempts</th>
-                    <th scope="col">Error class</th>
-                    <th scope="col">Time</th>
-                    <th scope="col">Actions</th>
-                    <th scope="col">Last error</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((j) => (
-                    <JobRow
-                      key={j.id}
-                      job={j}
-                      message={result?.jobId === j.id ? result.message : ''}
-                      onResult={(jobId, message) => setResult({ jobId, message })}
-                      onAction={() => setResult(null)}
-                    />
-                  ))}
-                </tbody>
-              </table>
-              </div>
+              <JobsList
+                items={data.items}
+                result={result}
+                onResult={(jobId, message) => setResult({ jobId, message })}
+                onAction={() => setResult(null)}
+              />
             )}
             <nav className="pagination" aria-label="Pagination">
               <button
@@ -446,33 +424,156 @@ function BulkRetry({ filters, onAction }: { filters: OpsFilters; onAction: () =>
   )
 }
 
-function JobRow({
-  job: j,
-  message,
+/** Below this width a job is a stacked card, from it up a table row (#462; the design-system line, in px on purpose). */
+const WIDE_QUERY = '(min-width: 640px)'
+
+/** What the owner has open on one job; kept above the layout so a table <-> cards switch loses nothing. */
+interface JobUi {
+  confirming: boolean
+  cancelling: boolean
+  expanded: boolean
+  retrying: boolean
+  cancelBusy: boolean
+}
+const IDLE: JobUi = {
+  confirming: false,
+  cancelling: false,
+  expanded: false,
+  retrying: false,
+  cancelBusy: false,
+}
+
+/** The jobs region: a table from 640 px up, a list of cards below (or when matchMedia is missing: the table). */
+function JobsList({
+  items,
+  result,
   onResult,
   onAction,
 }: {
-  job: JobOut
-  message: string
+  items: JobOut[]
+  result: { jobId: number; message: string } | null
   onResult: (jobId: number, message: string) => void
   onAction: () => void
 }) {
-  const [confirming, setConfirming] = useState(false)
-  const [expanded, setExpanded] = useState(false)
-  const [cancelling, setCancelling] = useState(false)
+  const wide = useMediaQuery(WIDE_QUERY, true)
+  const [ui, setUi] = useState<Record<number, JobUi>>({})
   const retry = useRetryJob(onResult)
   const cancel = useCancelVideo(onResult)
+  // Set synchronously on click: the busy flags only turn true on a later render.
+  const sent = useRef(new Set<string>())
+
+  const patch = (id: number, p: Partial<JobUi>) => setUi((u) => ({ ...u, [id]: { ...(u[id] ?? IDLE), ...p } }))
+
+  const confirmRetry = (j: JobOut) => {
+    const key = `r${j.id}`
+    if (sent.current.has(key)) return
+    sent.current.add(key)
+    onAction()
+    patch(j.id, { retrying: true })
+    void retry
+      .mutateAsync(j.id)
+      .catch(() => undefined) // the hook reports a failure through onResult
+      .finally(() => {
+        sent.current.delete(key)
+        patch(j.id, { retrying: false, confirming: false })
+      })
+  }
+
+  const confirmCancel = (j: JobOut) => {
+    const key = `c${j.id}`
+    if (sent.current.has(key)) return
+    sent.current.add(key)
+    onAction()
+    patch(j.id, { cancelBusy: true })
+    void cancel
+      .mutateAsync({ jobId: j.id, videoId: j.video_id })
+      .catch(() => undefined)
+      .finally(() => {
+        sent.current.delete(key)
+        patch(j.id, { cancelBusy: false, cancelling: false })
+      })
+  }
+
+  const rows = items.map((j) => (
+    <JobItem
+      key={j.id}
+      card={!wide}
+      job={j}
+      ui={ui[j.id] ?? IDLE}
+      message={result?.jobId === j.id ? result.message : ''}
+      patch={(p) => patch(j.id, p)}
+      onAction={onAction}
+      onConfirmRetry={() => confirmRetry(j)}
+      onConfirmCancel={() => confirmCancel(j)}
+    />
+  ))
+
+  if (!wide) {
+    return (
+      <div className="card card--flush" role="region" aria-label="Jobs list">
+        <ul className="ops__cards">{rows}</ul>
+      </div>
+    )
+  }
+  return (
+    <div className="card card--flush table-scroll" role="region" aria-label="Jobs list" tabIndex={0}>
+      <table className="table ops__jobs">
+        <thead>
+          <tr>
+            <th scope="col">Job</th>
+            <th scope="col">Video</th>
+            <th scope="col">Kind</th>
+            <th scope="col">State</th>
+            <th scope="col">Progress</th>
+            <th scope="col">Attempts</th>
+            <th scope="col">Error class</th>
+            <th scope="col">Time</th>
+            <th scope="col">Actions</th>
+            <th scope="col">Last error</th>
+          </tr>
+        </thead>
+        <tbody>{rows}</tbody>
+      </table>
+    </div>
+  )
+}
+
+/** Mirrors what JobProgress renders: only a transcribe job with figures shows any. */
+function hasProgress(j: JobOut): boolean {
+  if (j.kind !== 'transcribe' || j.progress == null) return false
+  if (j.state === 'pending') return j.progress.estimated_sec != null
+  return j.state === 'running'
+}
+
+function JobItem({
+  card,
+  job: j,
+  ui,
+  message,
+  patch,
+  onAction,
+  onConfirmRetry,
+  onConfirmCancel,
+}: {
+  card: boolean
+  job: JobOut
+  ui: JobUi
+  message: string
+  patch: (p: Partial<JobUi>) => void
+  onAction: () => void
+  onConfirmRetry: () => void
+  onConfirmCancel: () => void
+}) {
+  const { confirming, cancelling, expanded } = ui
   const cancelRef = useRef<HTMLButtonElement>(null)
   const confirmCancelRef = useRef<HTMLButtonElement>(null)
   const restoreCancelFocus = useRef(false)
-  const sentCancel = useRef(false)
   const retryRef = useRef<HTMLButtonElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
-  // Set synchronously on click: isPending only turns true on a later tick.
-  const sent = useRef(false)
 
-  // Focus follows the confirmation: into it when it opens, back out on Cancel.
+  // Focus follows the confirmation: into it when it opens (also when the layout
+  // switches under an open one), back out on Cancel.
   useEffect(() => {
     if (confirming) confirmRef.current?.focus()
     else if (restoreFocus.current) {
@@ -493,169 +594,192 @@ function JobRow({
   const collapsed = collapseError(j.last_error)
   const finished = j.finished_at !== null
   const videoName = j.video_title ?? j.video_id
-  const busy = retry.isPending
-  const cancelBusy = cancel.isPending
+  const busy = ui.retrying
+  const cancelBusy = ui.cancelBusy
 
-  const confirmCancel = () => {
-    if (sentCancel.current) return
-    sentCancel.current = true
-    onAction()
-    cancel.mutate(
-      { jobId: j.id, videoId: j.video_id },
-      {
-        onSettled: () => {
-          sentCancel.current = false
-          setCancelling(false)
-        },
-      },
+  const videoLink = <Link to={`/videos/${encodeURIComponent(j.video_id)}`}>{videoName}</Link>
+  const state = (
+    <>
+      <span className={stateBadgeClass(j)}>{stateLabel(j)}</span>
+      {isCancelling(j) && j.cancel_requested_at != null && (
+        <>
+          {' '}
+          <small className="muted">
+            Cancel requested <time dateTime={j.cancel_requested_at}>{formatUtc(j.cancel_requested_at)}</time>
+            {j.cancel_overdue ? CANCEL_OVERDUE_NOTE : ` · waiting for the worker (up to ${CANCEL_WAIT_SEC} s)`}
+          </small>
+        </>
+      )}
+    </>
+  )
+  const progress = <JobProgress kind={j.kind} state={j.state} progress={j.progress ?? null} />
+  const errorClass = (
+    <>
+      <span>{cls.label}</span>
+      {cls.hint !== null && (
+        <>
+          {' '}
+          <small className="muted">{cls.hint}</small>
+        </>
+      )}
+    </>
+  )
+  const time = (
+    <>
+      <span>{formatUtc(finished ? j.finished_at : j.created_at)}</span>{' '}
+      <small className="muted">{finished ? 'finished' : 'created'}</small>
+    </>
+  )
+  const retryButtons =
+    j.state === 'dead' &&
+    (confirming ? (
+      <div className="ops__confirm">
+        <p>
+          Retry job #{j.id} ({j.kind}) for {videoName}?
+          {j.kind === 'transcribe' && ' A transcription can take hours of CPU.'}
+        </p>
+        <button className="btn btn--primary" type="button" ref={confirmRef} disabled={busy} onClick={onConfirmRetry}>
+          Confirm retry
+        </button>{' '}
+        <button
+          className="btn"
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            restoreFocus.current = true
+            patch({ confirming: false })
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+    ) : (
+      <button
+        className="btn"
+        type="button"
+        ref={retryRef}
+        onClick={() => {
+          onAction()
+          patch({ confirming: true })
+        }}
+      >
+        Retry
+      </button>
+    ))
+  const cancelButtons =
+    canCancel(j) &&
+    (cancelling ? (
+      <div className="ops__confirm">
+        <p>
+          Cancel all processing of {videoName}? This also cancels the video&apos;s other active jobs. Nothing is
+          deleted.
+          {j.kind === 'transcribe' && ' A running transcription starts over if retried.'}
+        </p>
+        <button
+          className="btn btn--primary"
+          type="button"
+          ref={confirmCancelRef}
+          disabled={cancelBusy}
+          onClick={onConfirmCancel}
+        >
+          Confirm cancel
+        </button>{' '}
+        <button
+          className="btn"
+          type="button"
+          disabled={cancelBusy}
+          onClick={() => {
+            restoreCancelFocus.current = true
+            patch({ cancelling: false })
+          }}
+        >
+          Keep processing
+        </button>
+      </div>
+    ) : (
+      <button
+        className="btn"
+        type="button"
+        ref={cancelRef}
+        onClick={() => {
+          onAction()
+          patch({ cancelling: true })
+        }}
+      >
+        Cancel processing
+      </button>
+    ))
+  const actions = (
+    <>
+      {retryButtons}
+      {cancelButtons}
+      <span aria-live="polite">{message}</span>
+    </>
+  )
+  const lastError =
+    collapsed === null ? null : (
+      <>
+        {expanded ? (
+          <pre
+            style={{
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+              maxWidth: '100%',
+              overflow: 'auto',
+            }}
+          >
+            {j.last_error}
+          </pre>
+        ) : (
+          <span>{collapsed}</span>
+        )}{' '}
+        <button className="btn" type="button" aria-expanded={expanded} onClick={() => patch({ expanded: !expanded })}>
+          {expanded ? 'Hide' : 'Show full error'}
+        </button>
+      </>
     )
-  }
 
-  const confirm = () => {
-    if (sent.current) return
-    sent.current = true
-    onAction()
-    retry.mutate(j.id, {
-      onSettled: () => {
-        sent.current = false
-        setConfirming(false)
-      },
-    })
+  if (card) {
+    const showActions = retryButtons !== false || cancelButtons !== false || message !== ''
+    const facts: [string, ReactNode][] = [
+      ['State', state],
+      ...(showActions ? [['Actions', actions] as [string, ReactNode]] : []),
+      ['Kind', j.kind],
+      ...(hasProgress(j) ? [['Progress', progress] as [string, ReactNode]] : []),
+      ['Attempts', j.attempts],
+      ['Error class', errorClass],
+      ['Time', time],
+      ...(lastError !== null ? [['Last error', lastError] as [string, ReactNode]] : []),
+    ]
+    return (
+      <li className="ops__job">
+        <p className="ops__job-head">
+          {videoLink} <span className="muted">Job #{j.id}</span>
+        </p>
+        <dl className="ops__facts">
+          {facts.map(([label, value]) => (
+            <div key={label} className="ops__fact">
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </li>
+    )
   }
 
   return (
     <tr>
       <th scope="row">{j.id}</th>
-      <td>
-        <Link to={`/videos/${encodeURIComponent(j.video_id)}`}>{videoName}</Link>
-      </td>
+      <td>{videoLink}</td>
       <td>{j.kind}</td>
-      <td>
-        <span className={stateBadgeClass(j)}>{stateLabel(j)}</span>
-        {isCancelling(j) && j.cancel_requested_at != null && (
-          <>
-            {' '}
-            <small className="muted">
-              Cancel requested <time dateTime={j.cancel_requested_at}>{formatUtc(j.cancel_requested_at)}</time>
-              {j.cancel_overdue ? CANCEL_OVERDUE_NOTE : ` · waiting for the worker (up to ${CANCEL_WAIT_SEC} s)`}
-            </small>
-          </>
-        )}
-      </td>
-      <td>
-        <JobProgress kind={j.kind} state={j.state} progress={j.progress ?? null} />
-      </td>
+      <td>{state}</td>
+      <td>{progress}</td>
       <td>{j.attempts}</td>
-      <td>
-        <span>{cls.label}</span>
-        {cls.hint !== null && (
-          <>
-            {' '}
-            <small className="muted">{cls.hint}</small>
-          </>
-        )}
-      </td>
-      <td>
-        <span>{formatUtc(finished ? j.finished_at : j.created_at)}</span> <small className="muted">{finished ? 'finished' : 'created'}</small>
-      </td>
-      <td>
-        {j.state === 'dead' &&
-          (confirming ? (
-            <div className="ops__confirm">
-              <p>
-                Retry job #{j.id} ({j.kind}) for {videoName}?
-                {j.kind === 'transcribe' && ' A transcription can take hours of CPU.'}
-              </p>
-              <button className="btn btn--primary" type="button" ref={confirmRef} disabled={busy} onClick={confirm}>
-                Confirm retry
-              </button>{' '}
-              <button
-                className="btn"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  restoreFocus.current = true
-                  setConfirming(false)
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              className="btn"
-              type="button"
-              ref={retryRef}
-              onClick={() => {
-                onAction()
-                setConfirming(true)
-              }}
-            >
-              Retry
-            </button>
-          ))}
-        {canCancel(j) &&
-          (cancelling ? (
-            <div className="ops__confirm">
-              <p>
-                Cancel all processing of {videoName}? This also cancels the video&apos;s other active jobs. Nothing is
-                deleted.
-                {j.kind === 'transcribe' && ' A running transcription starts over if retried.'}
-              </p>
-              <button
-                className="btn btn--primary"
-                type="button"
-                ref={confirmCancelRef}
-                disabled={cancelBusy}
-                onClick={confirmCancel}
-              >
-                Confirm cancel
-              </button>{' '}
-              <button
-                className="btn"
-                type="button"
-                disabled={cancelBusy}
-                onClick={() => {
-                  restoreCancelFocus.current = true
-                  setCancelling(false)
-                }}
-              >
-                Keep processing
-              </button>
-            </div>
-          ) : (
-            <button
-              className="btn"
-              type="button"
-              ref={cancelRef}
-              onClick={() => {
-                onAction()
-                setCancelling(true)
-              }}
-            >
-              Cancel processing
-            </button>
-          ))}
-        <span aria-live="polite">{message}</span>
-      </td>
-      <td>
-        {collapsed === null ? (
-          '—'
-        ) : (
-          <>
-            {expanded ? (
-              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxWidth: '100%', overflow: 'auto' }}>
-                {j.last_error}
-              </pre>
-            ) : (
-              <span>{collapsed}</span>
-            )}{' '}
-            <button className="btn" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-              {expanded ? 'Hide' : 'Show full error'}
-            </button>
-          </>
-        )}
-      </td>
+      <td>{errorClass}</td>
+      <td>{time}</td>
+      <td>{actions}</td>
+      <td>{lastError ?? '—'}</td>
     </tr>
   )
 }

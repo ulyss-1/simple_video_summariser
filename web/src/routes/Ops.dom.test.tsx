@@ -2002,3 +2002,277 @@ describe('cancel and CANCELLED jobs (#301)', () => {
     expect(screen.getByText(/Could not load jobs/)).toBeTruthy()
   })
 })
+
+describe('narrow job cards and the wide table (#462)', () => {
+  const WIDE = '(min-width: 640px)'
+
+  /** Stubs matchMedia for the 640 px query; the returned function flips it and fires the change event. */
+  function stubWidth(wide: boolean) {
+    const listeners = new Set<() => void>()
+    const mq = {
+      matches: wide,
+      addEventListener: (_: string, l: () => void) => listeners.add(l),
+      removeEventListener: (_: string, l: () => void) => listeners.delete(l),
+    }
+    vi.stubGlobal('matchMedia', (q: string) => {
+      if (q !== WIDE) throw new Error(`unexpected media query ${q}`)
+      return mq
+    })
+    return (next: boolean) => {
+      mq.matches = next
+      act(() => listeners.forEach((l) => l()))
+    }
+  }
+
+  const listRegion = () => screen.getByRole('region', { name: 'Jobs list' })
+  const cards = () => within(listRegion()).queryAllByRole('listitem')
+  function cardFor(id: number): HTMLElement {
+    const card = cards().find((c) => within(c).queryByText(`Job #${id}`) !== null)
+    if (!card) throw new Error(`no card for job ${id}`)
+    return card
+  }
+  const labels = (card: HTMLElement) => Array.from(card.querySelectorAll('dt')).map((e) => e.textContent)
+  const ddFor = (card: HTMLElement, label: string) =>
+    Array.from(card.querySelectorAll('.ops__fact'))
+      .find((f) => f.querySelector('dt')?.textContent === label)
+      ?.querySelector('dd') as HTMLElement
+  const LONG = Array.from({ length: 6 }, (_, i) => `Sentence ${i + 1} of a long failure message.`).join(' ')
+
+  it('without matchMedia the jobs list is the table with the ten headers', async () => {
+    stubFetch(api({ jobs: () => list([job(1)]) }))
+    await mount()
+    expect(
+      within(listRegion())
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Job', 'Video', 'Kind', 'State', 'Progress', 'Attempts', 'Error class', 'Time', 'Actions', 'Last error'])
+    expect(cards()).toHaveLength(0)
+  })
+
+  it('wide: the table, no list items, one Retry on a dead job, and the region is focusable', async () => {
+    stubWidth(true)
+    stubFetch(api({ jobs: () => list([job(1), job(2, { state: 'pending' })]) }))
+    await mount()
+    expect(within(listRegion()).getByRole('table')).toBeTruthy()
+    expect(cards()).toHaveLength(0)
+    expect(within(listRegion()).getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
+    expect(listRegion().getAttribute('tabindex')).toBe('0')
+  })
+
+  it('narrow: no table, column header or row; one list item per job and one Retry', async () => {
+    stubWidth(false)
+    stubFetch(api({ jobs: () => list([job(1), job(2, { state: 'pending' })]) }))
+    await mount()
+    const region = within(listRegion())
+    expect(region.queryByRole('table')).toBeNull()
+    expect(region.queryAllByRole('columnheader')).toHaveLength(0)
+    expect(region.queryAllByRole('row')).toHaveLength(0)
+    expect(cards()).toHaveLength(2)
+    expect(region.getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
+    expect(listRegion().hasAttribute('tabindex')).toBe(false)
+  })
+
+  it('narrow: the <dt> labels follow the card order and omit what is empty', async () => {
+    stubWidth(false)
+    stubFetch(
+      api({
+        jobs: () =>
+          list([
+            job(1, { kind: 'transcribe', last_error: LONG }),
+            job(2, {
+              kind: 'transcribe',
+              state: 'pending',
+              error_class: null,
+              finished_at: null,
+              last_error: null,
+              progress: { done_sec: null, duration_sec: null, elapsed_sec: null, eta_sec: null, percent: null, updated_at: null, estimated_sec: 120, estimate_source: 'history' },
+            }),
+            job(3, { state: 'done', last_error: null, error_class: null }),
+          ]),
+      }),
+    )
+    await mount()
+    expect(labels(cardFor(1))).toEqual(['State', 'Actions', 'Kind', 'Attempts', 'Error class', 'Time', 'Last error'])
+    expect(labels(cardFor(2))).toEqual(['State', 'Actions', 'Kind', 'Progress', 'Attempts', 'Error class', 'Time'])
+    expect(labels(cardFor(3))).toEqual(['State', 'Kind', 'Attempts', 'Error class', 'Time'])
+    expect(cardFor(3).textContent).not.toContain('—')
+    expect(
+      within(ddFor(cardFor(2), 'Actions')).getByRole('button', {
+        name: 'Cancel processing',
+      }),
+    ).toBeTruthy()
+  })
+
+  it('narrow: a card has the video link, the job number and the badge in State', async () => {
+    stubWidth(false)
+    stubFetch(api({ jobs: () => list([job(7, { video_title: 'My video' })]) }))
+    await mount()
+    const card = cardFor(7)
+    const link = within(card).getByRole('link', { name: 'My video' })
+    expect(link.getAttribute('href')).toBe('/videos/v0000000007')
+    expect(within(ddFor(card, 'State')).getByText('dead').className).toContain('badge')
+  })
+
+  it.each([false, true])('narrow: cancelling state shows the request note (overdue %s)', async (overdue) => {
+    stubWidth(false)
+    stubFetch(
+      api({
+        jobs: () =>
+          list([
+            job(5, {
+              state: 'running',
+              finished_at: null,
+              cancel_requested_at: '2026-10-26T10:05:00Z',
+              cancel_overdue: overdue,
+            }),
+          ]),
+      }),
+    )
+    await mount('/ops?state=running')
+    const state = ddFor(cardFor(5), 'State')
+    expect(state.textContent).toContain('Cancel requested')
+    expect(state.textContent).toContain('2026-10-26 10:05 UTC')
+    expect(state.textContent).toContain(overdue ? 'not acknowledged by the worker yet' : 'waiting for the worker')
+  })
+
+  describe.each([
+    ['wide', true],
+    ['narrow', false],
+  ])('behaviour of a job in %s mode', (_name, wide) => {
+    const unit = (id: number): HTMLElement => (wide ? rowFor(id) : cardFor(id))
+    const retryBtn = (id: number) => within(unit(id)).getByRole('button', { name: 'Retry' })
+    const mountJobs = async (items: JobOut[], opts: Parameters<typeof api>[0] = {}) => {
+      stubWidth(wide)
+      stubFetch(api({ jobs: () => list(items), ...opts }))
+      await mount()
+    }
+
+    it('Retry asks first, names the job, warns for transcribe, and focuses Confirm; Cancel returns focus', async () => {
+      await mountJobs([job(12, { kind: 'transcribe', video_title: 'My video' })])
+      await click(retryBtn(12))
+      expect(posts()).toHaveLength(0)
+      expect(unit(12).textContent).toContain('Retry job #12 (transcribe) for My video?')
+      expect(unit(12).textContent).toContain('A transcription can take hours of CPU.')
+      expect(document.activeElement).toBe(within(unit(12)).getByRole('button', { name: 'Confirm retry' }))
+      await click(within(unit(12)).getByRole('button', { name: 'Cancel' }))
+      expect(posts()).toHaveLength(0)
+      expect(document.activeElement).toBe(retryBtn(12))
+    })
+
+    it('Confirm sends one POST, a double click still one, and the result is announced in the job', async () => {
+      const d = deferred()
+      await mountJobs([job(12)], { retry: () => d.promise })
+      await click(retryBtn(12))
+      const confirm = within(unit(12)).getByRole('button', {
+        name: 'Confirm retry',
+      })
+      await user().click(confirm)
+      await user().click(confirm)
+      await settle()
+      expect(posts()).toHaveLength(1)
+      expect(posts()[0]?.url.pathname).toBe('/api/ops/jobs/12/retry')
+      await act(async () => {
+        d.resolve(json(job(12, { state: 'pending' })))
+      })
+      await settle()
+      expect(unit(12).querySelector('[aria-live="polite"]')?.textContent).toBe('Queued again: job #12 is pending')
+    })
+
+    it('Cancel processing asks first, Keep processing returns focus, Confirm cancel sends one POST', async () => {
+      await mountJobs([job(3, { state: 'running', finished_at: null, last_error: null })], {
+        cancel: () => ({
+          video_id: 'v',
+          jobs: [{ job_id: 3, kind: 'ingest', outcome: 'cancel_requested' }],
+        }),
+      })
+      const cancelBtn = () => within(unit(3)).getByRole('button', { name: 'Cancel processing' })
+      await click(cancelBtn())
+      expect(document.activeElement).toBe(within(unit(3)).getByRole('button', { name: 'Confirm cancel' }))
+      await click(within(unit(3)).getByRole('button', { name: 'Keep processing' }))
+      expect(posts()).toHaveLength(0)
+      expect(document.activeElement).toBe(cancelBtn())
+      await click(cancelBtn())
+      const confirm = within(unit(3)).getByRole('button', {
+        name: 'Confirm cancel',
+      })
+      await user().click(confirm)
+      await user().click(confirm)
+      await settle()
+      expect(posts()).toHaveLength(1)
+      expect(posts()[0]?.url.pathname).toBe('/api/videos/v0000000003/cancel')
+      expect(unit(3).querySelector('[aria-live="polite"]')?.textContent).toMatch(/^Cancel requested/)
+    })
+
+    it('Show full error toggles aria-expanded, a <pre> with the whole text, and Hide', async () => {
+      await mountJobs([job(1, { last_error: LONG })])
+      const show = within(unit(1)).getByRole('button', {
+        name: 'Show full error',
+      })
+      expect(show.getAttribute('aria-expanded')).toBe('false')
+      expect(unit(1).querySelector('pre')).toBeNull()
+      await click(show)
+      expect(unit(1).querySelector('pre')?.textContent).toBe(LONG)
+      const hide = within(unit(1)).getByRole('button', { name: 'Hide' })
+      expect(hide.getAttribute('aria-expanded')).toBe('true')
+      await click(hide)
+      expect(unit(1).querySelector('pre')).toBeNull()
+    })
+
+    it('the filters, bulk retry, paging and the other sections are the same', async () => {
+      await mountJobs([job(2), job(1)], {
+        jobs: () => list([job(2), job(1)], 1),
+      })
+      expect(select('State').value).toBe('dead')
+      expect(screen.getByRole('button', { name: 'Retry all matching' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Older' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Newest' })).toBeTruthy()
+      expect(screen.getByRole('region', { name: 'Queue depth' })).toBeTruthy()
+      expect(screen.getByRole('heading', { name: 'Channels needing attention' })).toBeTruthy()
+    })
+  })
+
+  it('crossing 640 px keeps an open Retry confirmation and its focus, both ways', async () => {
+    const setWide = stubWidth(true)
+    stubFetch(api({ jobs: () => list([job(12)]) }))
+    await mount()
+    await click(within(rowFor(12)).getByRole('button', { name: 'Retry' }))
+    setWide(false)
+    await settle()
+    expect(within(listRegion()).queryByRole('table')).toBeNull()
+    expect(document.activeElement).toBe(within(cardFor(12)).getByRole('button', { name: 'Confirm retry' }))
+    setWide(true)
+    await settle()
+    expect(within(listRegion()).getByRole('table')).toBeTruthy()
+    expect(document.activeElement).toBe(within(rowFor(12)).getByRole('button', { name: 'Confirm retry' }))
+  })
+
+  it('crossing 640 px keeps an expanded error and a pending request', async () => {
+    const setWide = stubWidth(false)
+    const d = deferred()
+    stubFetch(
+      api({
+        jobs: () => list([job(12, { last_error: LONG })]),
+        retry: () => d.promise,
+      }),
+    )
+    await mount()
+    await click(within(cardFor(12)).getByRole('button', { name: 'Show full error' }))
+    await click(within(cardFor(12)).getByRole('button', { name: 'Retry' }))
+    await click(within(cardFor(12)).getByRole('button', { name: 'Confirm retry' }))
+    setWide(true)
+    await settle()
+    expect(rowFor(12).querySelector('pre')?.textContent).toBe(LONG)
+    expect(
+      (
+        within(rowFor(12)).getByRole('button', {
+          name: 'Confirm retry',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true)
+    expect(posts()).toHaveLength(1)
+    await act(async () => {
+      d.resolve(json(job(12, { state: 'pending' })))
+    })
+    await settle()
+  })
+})

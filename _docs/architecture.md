@@ -1515,6 +1515,10 @@ web/src/
   re-indexes search in the same transaction (#455): migration `0029` is applied the same way and rebuilds
   the search index for every video; the result's `Channel` label and the `<mark>` in the channel name
   come from `matched_in` and `channel_match`.
+- **Ops jobs layout (#462).** The Ops jobs list renders one stacked card per job below 640 px and the table from
+  640 px up, chosen by a viewport hook (`useMediaQuery` in `lib/`, `window.matchMedia` through `useSyncExternalStore`;
+  no `matchMedia` means the table). Behaviour, texts and accessible names do not change, and no dependency, API or
+  schema is added.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

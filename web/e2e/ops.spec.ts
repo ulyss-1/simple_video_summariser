@@ -2,7 +2,9 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures/offline.ts";
 
 // #461: on the Ops jobs table, short verb buttons keep one line and Actions
-// comes before Last error. Offline: /api/** is stubbed with page.route.
+// comes before Last error. #462: below 640 px each job is a stacked card, so
+// Retry and Cancel processing are on screen without sideways scroll.
+// Offline: /api/** is stubbed with page.route.
 const LONG_ERROR = Array.from(
   { length: 6 },
   (_, i) =>
@@ -33,11 +35,13 @@ function job(id: number, over: Record<string, unknown>) {
   };
 }
 
-async function stubOps(page: Page) {
-  const items = [
+async function stubOps(
+  page: Page,
+  items: Record<string, unknown>[] = [
     job(1, { last_error: LONG_ERROR }),
     job(2, { state: "pending", error_class: null, finished_at: null }),
-  ];
+  ],
+) {
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     const body =
@@ -71,71 +75,99 @@ async function box(l: Locator) {
 /** One line of text: the label's Range has a single client rect and the button is one line tall. */
 async function expectOneLine(l: Locator) {
   await expect(l).toBeVisible();
-  const b = await box(l);
-  expect(b.height).toBeLessThanOrEqual(44.5);
-  expect(b.width).toBeGreaterThanOrEqual(44);
-  const rects = await l.evaluate((el) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    return range.getClientRects().length;
-  });
-  expect(rects).toBe(1);
+  await expect
+    .poll(() =>
+      l.evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return {
+          tall: b.height <= 44.5,
+          wide: b.width >= 44,
+          lines: range.getClientRects().length,
+        };
+      }),
+    )
+    .toEqual({ tall: true, wide: true, lines: 1 });
 }
 
-const noPageScroll = (page: Page) =>
-  page.evaluate(
-    () =>
-      document.documentElement.scrollWidth <=
-      document.documentElement.clientWidth,
-  );
+/** The page has no sideways scroll; polled, so a layout that settles late is waited for. */
+async function expectNoPageScroll(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    )
+    .toBe(true);
+}
+
+const HEADERS = [
+  "Job",
+  "Video",
+  "Kind",
+  "State",
+  "Progress",
+  "Attempts",
+  "Error class",
+  "Time",
+  "Actions",
+  "Last error",
+];
+
+const jobsRegion = (page: Page) =>
+  page.getByRole("region", { name: "Jobs list" });
+
+/** Every button and link in the locator is at least 44 x 44 px (one polled reading). */
+async function expectTapTargets(scope: Locator) {
+  await expect
+    .poll(() =>
+      scope.evaluate((el) =>
+        Array.from(el.querySelectorAll("button, a"))
+          .map((e) => e.getBoundingClientRect())
+          .filter((r) => r.width < 44 || r.height < 44)
+          .map((r) => `${r.width}x${r.height}`),
+      ),
+    )
+    .toEqual([]);
+}
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 360]) {
-    test(`Ops jobs: one-line buttons, Actions before Last error (${scheme}, ${width}px)`, async ({
+  for (const width of [1280, 640]) {
+    test(`Ops jobs table: one-line buttons, Actions before Last error (${scheme}, ${width}px)`, async ({
       page,
     }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width, height: 900 });
       await stubOps(page);
       await page.goto("/ops");
-      const table = page
-        .getByRole("region", { name: "Jobs list" })
-        .getByRole("table");
+      const region = jobsRegion(page);
+      const table = region.getByRole("table");
       await expect(table.getByRole("row")).toHaveCount(3);
+      await expect(region.getByRole("listitem")).toHaveCount(0);
 
-      const headers = table.getByRole("columnheader");
-      await expect(headers).toHaveText([
-        "Job",
-        "Video",
-        "Kind",
-        "State",
-        "Progress",
-        "Attempts",
-        "Error class",
-        "Time",
-        "Actions",
-        "Last error",
-      ]);
-      const actionsX = (
-        await box(table.getByRole("columnheader", { name: "Actions" }))
-      ).x;
-      const errorX = (
-        await box(table.getByRole("columnheader", { name: "Last error" }))
-      ).x;
-      expect(actionsX).toBeLessThan(errorX);
+      await expect(table.getByRole("columnheader")).toHaveText(HEADERS);
+      // Actions is left of Last error (one polled reading).
+      await expect
+        .poll(async () => {
+          const actions = await box(
+            table.getByRole("columnheader", { name: "Actions" }),
+          );
+          const error = await box(
+            table.getByRole("columnheader", { name: "Last error" }),
+          );
+          return actions.x < error.x;
+        })
+        .toBe(true);
 
       const retry = table.getByRole("button", { name: "Retry", exact: true });
       await expectOneLine(retry);
       await expectOneLine(
         table.getByRole("button", { name: "Cancel processing" }),
       );
-
-      // Every button in the table keeps the 44 px tap size.
-      for (const b of await table.getByRole("button").all()) {
-        const bb = await box(b);
-        expect(bb.width).toBeGreaterThanOrEqual(44);
-        expect(bb.height).toBeGreaterThanOrEqual(44);
-      }
+      await expectTapTargets(table);
 
       await retry.click();
       const confirm = table.getByRole("button", { name: "Confirm retry" });
@@ -144,31 +176,181 @@ for (const scheme of ["light", "dark"] as const) {
       await expectOneLine(
         table.getByRole("button", { name: "Cancel", exact: true }),
       );
-      expect(await noPageScroll(page)).toBe(true);
+      await expectNoPageScroll(page);
+      // The table is wider than the region at both widths, so the region
+      // scrolls inside itself while the page does not (#465 covers Actions
+      // being off-screen there).
+      await expect
+        .poll(() => region.evaluate((el) => el.scrollWidth > el.clientWidth))
+        .toBe(true);
     });
   }
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [640, 360]) {
-    test(`Ops jobs: no page-level horizontal scroll with a confirmation open (${scheme}, ${width}px)`, async ({
-      page,
-    }) => {
-      await page.emulateMedia({ colorScheme: scheme });
-      await page.setViewportSize({ width, height: 900 });
-      await stubOps(page);
-      await page.goto("/ops");
-      const region = page.getByRole("region", { name: "Jobs list" });
-      await region.getByRole("button", { name: "Retry", exact: true }).click();
-      await expect(
-        region.getByRole("button", { name: "Confirm retry" }),
-      ).toBeFocused();
-      expect(await noPageScroll(page)).toBe(true);
-      // The table scrolls inside its own region.
-      const scrolls = await region.evaluate(
-        (el) => el.scrollWidth > el.clientWidth,
-      );
-      expect(scrolls).toBe(true);
-    });
-  }
+  test(`Ops jobs cards: Retry is on screen with the state, no sideways scroll (${scheme}, 360px)`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 360, height: 900 });
+    await stubOps(page);
+    await page.goto("/ops");
+    const region = jobsRegion(page);
+    await expect(region.getByRole("listitem")).toHaveCount(2);
+    await expect(region.getByRole("table")).toHaveCount(0);
+
+    const card = region.getByRole("listitem").nth(0);
+    const retry = card.getByRole("button", { name: "Retry", exact: true });
+    await retry.scrollIntoViewIfNeeded();
+    await expect(retry).toBeVisible();
+
+    // Polled as one reading: the layout may still be settling when the card appears.
+    await expect
+      .poll(async () => {
+        const r = await box(retry);
+        const stateDd = await box(card.locator(".ops__fact dd").nth(0));
+        const kindDt = await box(card.locator("dt", { hasText: /^Kind$/ }));
+        return {
+          inside: r.x >= 0 && r.x + r.width <= 360 && r.y + r.height <= 900,
+          belowState: r.y >= stateDd.y + stateDd.height - 0.5,
+          aboveKind: r.y + r.height <= kindDt.y + 0.5,
+        };
+      })
+      .toEqual({ inside: true, belowState: true, aboveKind: true });
+
+    // Nothing scrolls: not the page, not the region, not any element in it.
+    await expectNoPageScroll(page);
+    await expect
+      .poll(() =>
+        region.evaluate(
+          (el) =>
+            [el, ...Array.from(el.querySelectorAll("*"))].filter(
+              (e) => e.scrollWidth > e.clientWidth,
+            ).length,
+        ),
+      )
+      .toBe(0);
+    expect(await region.evaluate((el) => el.hasAttribute("tabindex"))).toBe(
+      false,
+    );
+  });
+
+  test(`Ops jobs cards: item order (${scheme}, 360px)`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 360, height: 900 });
+    await stubOps(page);
+    await page.goto("/ops");
+    const cards = jobsRegion(page).getByRole("listitem");
+    await expect(cards).toHaveCount(2);
+    const expected = [
+      [
+        "State",
+        "Actions",
+        "Kind",
+        "Attempts",
+        "Error class",
+        "Time",
+        "Last error",
+      ],
+      ["State", "Actions", "Kind", "Attempts", "Error class", "Time"],
+    ];
+    for (const [i, labels] of expected.entries()) {
+      const dts = cards.nth(i).locator("dt");
+      await expect(dts).toHaveText(labels);
+      // Each label's box is below the previous one (one polled reading).
+      await expect
+        .poll(() =>
+          dts.evaluateAll((els) =>
+            els.every(
+              (e, k) =>
+                k === 0 ||
+                e.getBoundingClientRect().y >
+                  (els[k - 1] as Element).getBoundingClientRect().y,
+            ),
+          ),
+        )
+        .toBe(true);
+    }
+    await expect(cards.nth(0)).toContainText("Job #1");
+    await expect(
+      cards.nth(0).getByRole("link", { name: "Video number 1" }),
+    ).toHaveAttribute("href", "/videos/aaaaaaaaa11");
+  });
+
+  test(`Ops jobs cards: tap targets, one-line labels, no page scroll (${scheme}, 360px)`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 360, height: 900 });
+    // Job 1 has the six-sentence error; job 3 an unbroken 200-character token.
+    await stubOps(page, [
+      job(1, { last_error: LONG_ERROR }),
+      job(2, { state: "pending", error_class: null, finished_at: null }),
+      job(3, { last_error: "x".repeat(200) }),
+    ]);
+    await page.goto("/ops");
+    const cards = jobsRegion(page).getByRole("listitem");
+    await expect(cards).toHaveCount(3);
+    await expectTapTargets(jobsRegion(page));
+    await expectOneLine(
+      cards.nth(0).getByRole("button", { name: "Retry", exact: true }),
+    );
+    await expectOneLine(
+      cards.nth(1).getByRole("button", { name: "Cancel processing" }),
+    );
+    await expectNoPageScroll(page);
+
+    await cards
+      .nth(0)
+      .getByRole("button", { name: "Retry", exact: true })
+      .click();
+    const confirm = cards.nth(0).getByRole("button", { name: "Confirm retry" });
+    await expect(confirm).toBeFocused();
+    await expectOneLine(confirm);
+    await expectOneLine(
+      cards.nth(0).getByRole("button", { name: "Cancel", exact: true }),
+    );
+    await expectTapTargets(cards.nth(0));
+    await expectNoPageScroll(page);
+
+    await cards.nth(0).getByRole("button", { name: "Show full error" }).click();
+    await expect(cards.nth(0).locator("pre")).toBeVisible();
+    await expectNoPageScroll(page);
+
+    await cards.nth(2).getByRole("button", { name: "Show full error" }).click();
+    await expect(cards.nth(2).locator("pre")).toHaveText("x".repeat(200));
+    await expectNoPageScroll(page);
+    const pre = await box(cards.nth(2).locator("pre"));
+    expect(pre.x + pre.width).toBeLessThanOrEqual(360);
+    await expectTapTargets(jobsRegion(page));
+  });
 }
+
+test("Ops jobs: crossing 640 px keeps an open Retry confirmation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await stubOps(page);
+  await page.goto("/ops");
+  const region = jobsRegion(page);
+  await region.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(
+    region.getByRole("button", { name: "Confirm retry" }),
+  ).toBeFocused();
+
+  await page.setViewportSize({ width: 360, height: 900 });
+  await expect(region.getByRole("table")).toHaveCount(0);
+  await expect(region.getByRole("listitem")).toHaveCount(2);
+  await expect(
+    region
+      .getByRole("listitem")
+      .nth(0)
+      .getByRole("button", { name: "Confirm retry" }),
+  ).toBeFocused();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(region.getByRole("table")).toHaveCount(1);
+  await expect(
+    region.getByRole("table").getByRole("button", { name: "Confirm retry" }),
+  ).toBeFocused();
+});
