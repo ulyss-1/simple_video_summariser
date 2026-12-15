@@ -96,7 +96,8 @@ async function expectListTopInView(page: Page, top: Locator, atTop = false) {
       async () => {
         const t = await top.evaluate((el) => el.getBoundingClientRect().top);
         const h = await page.evaluate(() => innerHeight);
-        return atTop ? t >= 0 && t <= 2 : t >= 0 && t < h;
+        // Chromium rounds scrollY, so a heading placed at the top can sit at -0.5.
+        return atTop ? t >= -1 && t <= 2 : t >= 0 && t < h;
       },
       { timeout: 5000 },
     )
@@ -503,11 +504,22 @@ test("Recently deleted: Previous, Next and the last-page link show the top of th
 });
 // ----------------------------------------------------------------- Search
 
-test("Search: a new query still works; paging ends with the focused Results heading in view", async ({
-  page,
-}) => {
+const SEARCH_CHANNEL = "UC" + "a".repeat(22);
+
+/** `/api/search`: 20 hits a page, the request's query string in each title; two pages. */
+async function stubSearch(page: Page) {
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/channels") {
+      return route.fulfill(
+        json({
+          items: [{ ...chan(1), channel_id: SEARCH_CHANNEL, title: "Chan A" }],
+          total: 1,
+          offset: 0,
+          limit: 200,
+        }),
+      );
+    }
     if (url.pathname !== "/api/search") {
       return route.fulfill(json({ items: [], total: 0, offset: 0, limit: 50 }));
     }
@@ -515,7 +527,7 @@ test("Search: a new query still works; paging ends with the focused Results head
     const results = Array.from({ length: 20 }, (_, i) => ({
       video_id: `v${String(offset + i + 1).padStart(10, "0")}`,
       title: `Hit ${offset + i + 1} ?${url.searchParams.toString()}`,
-      channel_id: "UC" + "a".repeat(22),
+      channel_id: SEARCH_CHANNEL,
       channel_title: "Chan A",
       published_at: "2026-09-01T12:00:00Z",
       duration_sec: 60,
@@ -529,31 +541,150 @@ test("Search: a new query still works; paging ends with the focused Results head
       ],
     }));
     return route.fulfill(
-      json({ results, limit: 20, offset, has_more: offset < 40 }),
+      json({ results, limit: 20, offset, has_more: offset < 20 }),
     );
   });
+}
+
+const searchHit = (page: Page) =>
+  page.getByRole("link", { name: /^Hit \d+ \?/ }).first();
+const searchNav = (page: Page) =>
+  page.getByRole("navigation", { name: "Pagination" });
+
+// #477: Next and Previous land with the Results heading at the viewport top, at both
+// widths and with a channel filter (the chip row sits above the heading).
+for (const [label, width, query] of [
+  ["1280 px", 1280, "/search?q=x"],
+  ["360 px", 360, "/search?q=x"],
+  [
+    "1280 px with a channel filter",
+    1280,
+    `/search?q=x&channel=${SEARCH_CHANNEL}`,
+  ],
+  [
+    "360 px with a channel filter",
+    360,
+    `/search?q=x&channel=${SEARCH_CHANNEL}`,
+  ],
+] as const) {
+  test(`Search: Next and Previous end with the focused Results heading at the viewport top (${label})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 500 });
+    await stubSearch(page);
+    await page.goto(query);
+    const hit = searchHit(page);
+    await expect(hit).toContainText("offset=0");
+    const heading = page.getByRole("heading", { name: "Results" });
+    const next = searchNav(page).getByRole("button", { name: "Next" });
+    const previous = searchNav(page).getByRole("button", { name: "Previous" });
+
+    await armAtEnd(page, next);
+    await next.click();
+    await expect(page).toHaveURL(/page=2/);
+    await expect(hit).toContainText("offset=20");
+    await expect(heading).toBeFocused();
+    await expectListTopInView(page, heading, true);
+
+    await armAtEnd(page, previous);
+    await previous.click();
+    await expect(page).not.toHaveURL(/page=2/);
+    await expect(hit).toContainText("offset=0");
+    await expect(heading).toBeFocused();
+    await expectListTopInView(page, heading, true);
+  });
+}
+
+test("Search: a submit from a scrolled query lands with the Results heading at the viewport top", async ({
+  page,
+}) => {
+  await stubSearch(page);
+  await page.goto("/search?q=a");
+  const hit = searchHit(page);
+  await expect(hit).toContainText("q=a");
+  const box = page.getByRole("searchbox");
+  await arm(page, box);
+  await box.fill("b");
+  await box.press("Enter");
+  await expect(page).toHaveURL(/\?q=b$/);
+  await expect(hit).toContainText("q=b");
+  await expectListTopInView(
+    page,
+    page.getByRole("heading", { name: "Results" }),
+    true,
+  );
+});
+
+test("Search: the first submit from the idle page lands with the Results heading at the viewport top", async ({
+  page,
+}) => {
+  await stubSearch(page);
   await page.goto("/search");
   await page.getByRole("searchbox").fill("hello");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page).toHaveURL(/q=hello/);
-  const hit = page.getByRole("link", { name: /^Hit \d+ \?/ }).first();
-  await expect(hit).toContainText("offset=0");
-
-  const heading = page.getByRole("heading", { name: "Results" });
-  const nav = page.getByRole("navigation", { name: "Pagination" });
-  await armAtEnd(page, nav.getByRole("button", { name: "Next" }));
-  await nav.getByRole("button", { name: "Next" }).click();
-  await expect(page).toHaveURL(/page=2/);
-  await expect(hit).toContainText("offset=20");
-  await expect(heading).toBeFocused();
-  await expectListTopInView(page, heading);
-  await armAtEnd(page, nav.getByRole("button", { name: "Previous" }));
-  await nav.getByRole("button", { name: "Previous" }).click();
-  await expect(hit).toContainText("offset=0");
-  await expect(heading).toBeFocused();
-  await expectListTopInView(page, heading);
+  await expect(searchHit(page)).toContainText("q=hello");
+  await expectListTopInView(
+    page,
+    page.getByRole("heading", { name: "Results" }),
+    true,
+  );
 });
 
+test("Search: submitting the unchanged query changes nothing", async ({
+  page,
+}) => {
+  const searches: string[] = [];
+  await stubSearch(page);
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/search") searches.push(r.url());
+  });
+  await page.goto("/search?q=a");
+  await expect(searchHit(page)).toContainText("q=a");
+  const box = page.getByRole("searchbox");
+  const before = await arm(page, box);
+  const requests = searches.length;
+  await box.press("Enter");
+  // Two frames first, so a scroll scheduled after the submit would already show.
+  await expectKept(page, before);
+  expect(page.url()).toMatch(/\?q=a$/);
+  expect(searches).toHaveLength(requests);
+});
+
+test("Search: Back after Next restores the page-1 position and Forward the page-2 one", async ({
+  page,
+}) => {
+  await stubSearch(page);
+  await page.goto("/search?q=x");
+  const hit = searchHit(page);
+  await expect(hit).toContainText("offset=0");
+  const heading = page.getByRole("heading", { name: "Results" });
+  const next = searchNav(page).getByRole("button", { name: "Next" });
+  await armAtEnd(page, next);
+  const onPage1 = await scrollY(page);
+  await next.click();
+  await expect(hit).toContainText("offset=20");
+  await expectListTopInView(page, heading, true);
+  const onPage2 = await scrollY(page);
+
+  await page.goBack();
+  await expect(page).not.toHaveURL(/page=2/);
+  await expect(hit).toContainText("offset=0");
+  await expect
+    .poll(async () => Math.abs((await scrollY(page)) - onPage1), {
+      timeout: 5000,
+    })
+    .toBeLessThanOrEqual(2);
+
+  await page.goForward();
+  await expect(page).toHaveURL(/page=2/);
+  await expect(hit).toContainText("offset=20");
+  await expect
+    .poll(async () => Math.abs((await scrollY(page)) - onPage2), {
+      timeout: 5000,
+    })
+    .toBeLessThanOrEqual(2);
+});
 // ------------------------------------------------------------- Transcript
 
 const VIDEO = "dQw4w9WgXcQ";

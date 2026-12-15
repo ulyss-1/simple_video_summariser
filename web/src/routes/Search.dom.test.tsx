@@ -1237,15 +1237,12 @@ describe('scroll position (#460) with the channel filter', () => {
     expect(scrollIntoView.mock.instances[0]).toBe(screen.getByRole('heading', { name: 'Results' }))
   })
 
-  it('chip removal and submit keep the scroll position and do not scroll a list into view', async () => {
+  it('chip removal keeps the scroll position and does not scroll a list into view', async () => {
     stubChannels(() => page([hit(1)]))
     const router = await mount(`/search?q=x&channel=${A}`)
     await user().click(screen.getByRole('button', { name: 'Remove channel filter: Acme Labs' }))
     await settle()
     expect(router.state.location.search).toBe('?q=x')
-    expect(router.state.preventScrollReset).toBe(true)
-    await submit('other')
-    expect(router.state.location.search).toBe('?q=other')
     expect(router.state.preventScrollReset).toBe(true)
     expect(scrollIntoView).not.toHaveBeenCalled()
   })
@@ -1256,5 +1253,21 @@ describe('scroll position (#460) with the channel filter', () => {
     await user().click(screen.getByRole('button', { name: 'Next' }))
     await settle()
     expect(router.state.preventScrollReset).toBe(true)
+  })
+
+  it('Next scrolls to the list top only once the chip names have loaded (#477)', async () => {
+    const list = deferred()
+    stubChannels(
+      () => page(hits(1, 20), true),
+      () => list.promise,
+    )
+    await mount(`/search?q=x&channel=${A}`)
+    await user().click(screen.getByRole('button', { name: 'Next' }))
+    await settle()
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    list.resolve(json(CHANNELS))
+    await settle()
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView.mock.instances[0]).toBe(screen.getByRole('heading', { name: 'Results' }))
   })
 })
