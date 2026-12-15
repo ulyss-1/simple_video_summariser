@@ -228,6 +228,8 @@ and an app footer.
 
 Library (#452): `channel` and `status` are repeated keys (`?channel=A&channel=B&status=done`); an invalid, duplicate or over-cap value drops the whole key. The Filter disclosure (7.8 pattern) opens an inline panel of checkboxes; a change rebuilds the list at once. A header press sorts by that column alone (primary key: flips direction, keeps other keys); headers show a plain arrow. The bulk-delete selection (7.12) is still dropped on any such change.
 
+Search (#467): `q`, `page` and a repeated `channel` (`?q=x&channel=A&channel=B&page=2`), parsed with the Library's channel rules (an invalid, duplicate or over-cap value drops the whole `channel` key with `replace`). Any change to `q` or `channel` resets to page 1; submitting a new query keeps the channels, and an empty box with channels leaves `?channel=...` only.
+
 Channels page (#448): `q`, `followed` (`yes`/`no`), `sort` (`title`, `added`, `videos`, `decoded`) and `order` (`asc`/`desc`), each at most once, applied in the browser to the loaded list. A bad or repeated value, a blank or over-long `q`, or an `order` without `sort` drops that key (`replace`); defaults are omitted. Typing in the search box replaces the history entry; the selects push one entry per change.
 
 Filters, page numbers, the search query and the Compare selection live **only**
@@ -250,6 +252,10 @@ Query owns server state; there is no global client-state store.
 - "Clear all filters" / "Reset filters" appear only when a filter is active.
   The active channel filter is a `role="group" aria-label="Active filters"`
   with the channel name in `<strong>` and a "Clear" button.
+- Search (#467) uses the same "Active filters" group for its channel filter: one chip per channel,
+  `Channel: <strong>{name}</strong>` and a `Remove channel filter` button (accessible name
+  `Remove channel filter: {name}`); removing a chip moves focus to the `Results` heading, or to the
+  search box when there is no query.
 
 - **Add several videos (#240).** Under the single add form, a disclosure
   button `Add several videos` (`aria-expanded`, collapsed by default, §7.8)
@@ -276,6 +282,7 @@ Query owns server state; there is no global client-state store.
 | First load | `<p role="status">` text ending in `…` (U+2026) | "Loading…", "Loading video…", "Loading transcript…", "Loading analyses…" |
 | Page switch | the previous page stays visible (TanStack `placeholderData`); a "Loading…" line appears; Previous/Next are `disabled` | — |
 | Empty | plain `<p>`, distinct wording for "nothing exists" and "nothing matches" | "Nothing has been processed yet" / "No videos match these filters"; "No channels yet" / "No channels match these filters"; "No dead jobs" |
+| Empty, filtered by channel (Search, #467) | live region `No matches in {name}` plus a `Search all channels` button that removes the filter; the hint about common words stays | "No matches in Acme Labs" |
 | Past the last page | text plus a link back | "No videos on this page" + "Go to the last page"; Search: "Go to page 1" |
 | Error | `role="alert"` container with a short message and a **Retry** button | "Could not load videos", "Could not load the transcript" |
 | Database down (HTTP 503) | its own message | "The database is unavailable. Try again shortly." |
@@ -631,6 +638,7 @@ confirmation open with a `role="alert"` and fixed text.
 | `aria-invalid` + `aria-describedby` on an invalid input | Search |
 | `aria-expanded` on a disclosure button | Ops |
 | `aria-label` naming icon-less controls that show only a time: "Seek to 1:02", "Open at 1:02" (visible text is part of the name) | Timestamp, Search |
+| `aria-label` that starts with the visible text: a result's channel link `{name}, search only in this channel`; the chip button `Remove channel filter: {name}` (#467) | Search |
 | `th scope="col"` / `scope="row"` on every table | Library, Compare, Ops |
 | Programmatic focus: results heading after paging; confirm button in and out | Search, Transcript, Ops |
 | Native `disabled` rather than `aria-disabled` | all buttons |
