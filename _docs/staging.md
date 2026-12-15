@@ -61,19 +61,21 @@ containers, networks and volumes by name (`ytdigest-staging_pgdata`,
 
 ## Where it runs
 
-**Owner confirmation needed (record the answer here):** which machine serves
-production. `_docs/deploy-host.md` describes a native-Ubuntu host that runs the
-`ytdigest` release stack managed by `ops/host/deploy.sh`; the owner's `ytdigest`
-stack may instead (or also) run on the WSL machine under Docker Desktop. Until
-this line records the answer, treat the WSL machine's daemon as shared.
+**Owner confirmed (2026-12-16, recorded on #408 and #427):** production is
+the native-Ubuntu laptop described in `_docs/deploy-host.md`, running the
+`ytdigest` release stack managed by `ops/host/deploy.sh`. The owner's WSL
+machine is dev and staging only: `ytdigest-dev` and `ytdigest-staging` share
+its Docker Desktop daemon, so the shared-daemon precautions below apply between
+those two, and with the WSL machine's own `ytdigest` stack if one runs there.
 
-- **Separate daemon from production.** If production runs on a different
-  machine, staging on the WSL machine shares a daemon only with dev. Never start
-  staging on a machine whose daemon runs the deploy host's production release
-  stack managed by `deploy.sh`: the Whisper/LLM exclusion is per database, so
-  two stacks there would not exclude each other, and RAM and CPU would run out.
-- **Shared daemon (supported).** If the WSL machine also runs `ytdigest` (and
-  `ytdigest-dev`), staging may run beside them, with these precautions:
+- **Separate daemon from production.** Production runs on a different machine,
+  so staging on the WSL machine shares a daemon only with dev (and with a
+  `ytdigest` stack on that machine, if any). Never start staging on the prod
+  laptop, whose daemon runs the deploy host's production release stack managed
+  by `deploy.sh`: the Whisper/LLM exclusion is per database, so two stacks
+  there would not exclude each other, and RAM and CPU would run out.
+- **Shared daemon (supported).** Staging runs beside `ytdigest-dev` (and any
+  `ytdigest` stack on the WSL machine), with these precautions:
   - Own volumes (`ytdigest-staging_*`), own network names, own containers; only
     the image names and `ytdigest-deps:latest` are shared (see above and below).
   - `web` on `127.0.0.1:8081`, not 8080 (prod) or 5173 (dev).
