@@ -80,6 +80,7 @@ async function stubApi(
             transcript_source: "whisper",
             matched_in: ["transcript"],
             channel_match: null,
+            channel_handle_match: null,
             excerpts: [
               {
                 spans: [

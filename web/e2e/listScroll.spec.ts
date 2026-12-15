@@ -523,6 +523,7 @@ test("Search: a new query still works; paging ends with the focused Results head
       transcript_source: "whisper",
       matched_in: ["transcript"],
       channel_match: null,
+      channel_handle_match: null,
       excerpts: [
         { spans: [{ text: `excerpt ${i}`, match: false }], start_sec: null },
       ],

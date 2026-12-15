@@ -69,6 +69,7 @@ from common.repo.backfill_requests import create_request
 from common.repo.channel_catalog import get_enrichment_state, retry_enrichment
 from common.repo.channels import (
     channel_exists,
+    fill_channel_handle,
     fill_channel_title,
     register_channel,
     rename_channel,
@@ -796,10 +797,12 @@ def post_channels(
             status.HTTP_422_UNPROCESSABLE_CONTENT, BAD_CHANNEL_REF
         ) from None
     resolved_title: str | None = None
+    resolved_handle: str | None = None
     if isinstance(ref, NameRef):
         resolved = _resolve_channel_name(resolve, ref)
         channel_id = resolved.channel_id
         resolved_title = resolved.title
+        resolved_handle = resolved.handle
     else:
         channel_id = ref
     with provider() as conn:
@@ -808,6 +811,7 @@ def post_channels(
             registered = register_channel(conn, channel_id)
             if isinstance(ref, NameRef):
                 fill_channel_title(conn, channel_id, resolved_title)
+                fill_channel_handle(conn, channel_id, resolved_handle)  # #468
     if not registered.created:
         response.status_code = status.HTTP_200_OK
     channel = registered.channel

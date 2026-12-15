@@ -3,7 +3,7 @@
 ``search_transcripts`` matches ``search_docs.fts`` (GIN index
 ``search_docs_fts_idx``). That
 vector is materialised per video by the database (migration 0010): title (weight
-A), the channel's display name (B, English, migration 0029, #455), latest analysis
+A), the channel's display name (B, English, migration 0029, #455) and ``@handle`` (B, migration 0030, #468), latest analysis
 TL;DR (B), topics and claims (C), the video description (C, English, migration 0015,
 #168) and the preferred transcript (D). Only a video's preferred transcript counts: the one with the
 lowest ``transcript_rank(source)`` (D2), the same one ``get_best_transcript``
@@ -47,6 +47,18 @@ visible name is searchable. A channel renamed or retitled re-indexes its videos 
 same transaction (``channels_search_docs_trg``). Limit: the name is tokenised with the
 English configuration, so a name made only of stop words (``The Who``) is never found,
 for the same reason a stop-word query returns nothing.
+
+Channel handle (#468): ``channels.handle`` (``@Name``, case kept) joins the vector at
+weight B beside the name and is never part of ``analysis_text``. The ``english``
+tokenizer drops the ``@``, so ``@veritasium`` and ``veritasium`` are one query; a
+handle without a separator is one lexeme (``business brian`` does not find
+``@BusinessWithBrian`` through it), ``.`` stays inside a token, ``-`` and ``_`` split.
+A handle hit is reported as ``"channel"`` (``matched_in`` has no new value) and
+``channel_match`` keeps its meaning (the display name, unmarked on a handle-only hit);
+``SearchHit.channel_handle_match`` holds the handle as spans with the query words
+marked, set exactly when the handle contains a query lexeme. A custom name does not
+hide the handle. A stop-word-only handle (``@the``) is never found. A handle write
+re-indexes the channel's videos in the same transaction (``channels_search_docs_trg``).
 
 Excerpts (#110) are windows over the preferred transcript's ``segments``: one
 segment whose text matches, or two adjacent segments that match only when
@@ -184,7 +196,7 @@ WITH q AS (
 ),
 page AS (
     SELECT v.video_id, v.title, v.channel_id, {display_name_sql('c')} AS channel_title,
-           v.published_at, v.duration_sec, v.unavailable, sd.fts, sd.analysis_text,
+           c.handle AS channel_handle, v.published_at, v.duration_sec, v.unavailable, sd.fts, sd.analysis_text,
            bt.id AS transcript_id, k.cfg,
            ts_rank_cd('{RANK_WEIGHTS}', sd.fts, r.rq, 1) AS rank
     FROM q
@@ -208,7 +220,7 @@ page AS (
 )
 SELECT page.video_id, page.title, page.channel_id, page.channel_title,
        page.published_at, page.duration_sec, page.unavailable, t.source,
-       m.in_title, m.in_channel, m.in_analysis, m.in_transcript, w.windows,
+       m.in_title, m.in_channel, m.in_handle, m.in_analysis, m.in_transcript, w.windows,
        CASE WHEN m.in_title THEN ts_headline(
            'english',
            translate(translate(page.title, {_STRIPPED}, ''), '<>&', {_PROTECTED}),
@@ -221,6 +233,12 @@ SELECT page.video_id, page.title, page.channel_id, page.channel_title,
            r.en,
            'StartSel=' || chr(1) || ', StopSel=' || chr(2) || ', HighlightAll=true'
        ) END AS channel_headline,
+       CASE WHEN m.in_handle THEN ts_headline(
+           'english',
+           translate(translate(page.channel_handle, {_STRIPPED}, ''), '<>&', {_PROTECTED}),
+           r.en,
+           'StartSel=' || chr(1) || ', StopSel=' || chr(2) || ', HighlightAll=true'
+       ) END AS handle_headline,
        CASE WHEN m.in_analysis THEN ts_headline(
            'english',
            translate(translate(page.analysis_text, {_STRIPPED}, ''), '<>&', {_PROTECTED}),
@@ -243,7 +261,11 @@ CROSS JOIN LATERAL (
     SELECT tsvector_to_array(to_tsvector('english', coalesce(page.title, ''))) && lx.en
                AS in_title,
            tsvector_to_array(to_tsvector('english', coalesce(page.channel_title, '')))
+               && lx.en
+           OR tsvector_to_array(to_tsvector('english', coalesce(page.channel_handle, '')))
                && lx.en AS in_channel,
+           tsvector_to_array(to_tsvector('english', coalesce(page.channel_handle, '')))
+               && lx.en AS in_handle,
            tsvector_to_array(to_tsvector('english', page.analysis_text)) && lx.en
                AS in_analysis,
            tsvector_to_array(ts_filter(page.fts, '{{d}}')) && lx.own AS in_transcript
@@ -290,6 +312,9 @@ class SearchHit:
     #: The display name with the query words marked; set exactly when ``"channel"``
     #: is in ``matched_in`` (#455).
     channel_match: tuple[Span, ...] | None = None
+    #: The ``@handle`` with the query words marked; set exactly when the handle
+    #: contains a query lexeme (#468). Such a hit also has ``"channel"`` in ``matched_in``.
+    channel_handle_match: tuple[Span, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,8 +368,8 @@ def _has_positive_term(conn: psycopg.Connection[Any], query: str) -> bool:
 
 def _hit(row: tuple[Any, ...]) -> SearchHit:
     (video_id, title, channel_id, channel_title, published_at, duration_sec, unavailable,
-     source, in_title, in_channel, in_analysis, in_transcript, windows, title_headline,
-     channel_headline, analysis_headline, headline) = row
+     source, in_title, in_channel, in_handle, in_analysis, in_transcript, windows,
+     title_headline, channel_headline, handle_headline, analysis_headline, headline) = row
     matched_in: list[Literal["title", "channel", "analysis", "transcript"]] = []
     if in_title:
         matched_in.append("title")
@@ -370,6 +395,7 @@ def _hit(row: tuple[Any, ...]) -> SearchHit:
             + (_window_excerpts(windows) or _excerpts(headline or ""))
         ),
         channel_match=_channel_spans(channel_headline) if in_channel else None,
+        channel_handle_match=_channel_spans(handle_headline) if in_handle else None,
     )
 
 

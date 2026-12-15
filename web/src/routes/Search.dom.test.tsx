@@ -23,6 +23,7 @@ function hit(n: number, over: Partial<SearchResult> = {}): SearchResult {
     transcript_source: 'whisper',
     matched_in: ['transcript'],
     channel_match: null,
+    channel_handle_match: null,
     excerpts: [{ spans: [{ text: `excerpt ${n}`, match: false }], start_sec: null }],
     ...over,
   }
@@ -585,6 +586,53 @@ describe('a result', () => {
       await mount('/search?q=a')
       expect(screen.getByText('Chan A')).toBeTruthy()
       expect(screen.getByRole('listitem').querySelector('.muted mark')).toBeNull()
+    })
+  })
+
+  describe('a channel-handle hit (#468)', () => {
+    const handleHit = (over: Partial<SearchResult> = {}) =>
+      hit(1, {
+        channel_title: 'BWB - Business With Brian',
+        matched_in: ['channel'],
+        channel_match: [{ text: 'BWB - Business With Brian', match: false }],
+        channel_handle_match: [
+          { text: '@', match: false },
+          { text: 'BusinessWithBrian', match: true },
+        ],
+        excerpts: [],
+        ...over,
+      })
+
+    it('shows the handle after the channel name with the matched words in a mark', async () => {
+      stubFetch(() => page([handleHit()]))
+      await mount('/search?q=businesswithbrian')
+      const item = screen.getByRole('listitem')
+      const meta = item.querySelector('.muted')
+      expect(meta?.textContent).toMatch(/^BWB - Business With Brian @BusinessWithBrian · /)
+      expect(meta?.querySelector('a')?.textContent).toBe('BWB - Business With Brian')
+      expect(meta?.querySelectorAll('mark')).toHaveLength(1)
+      expect(meta?.querySelector('mark')?.textContent).toBe('BusinessWithBrian')
+      expect(item.querySelector('.search__matched')?.textContent).toBe('Matched in: Channel')
+      expect(item.querySelector('p')).toBeNull()
+    })
+
+    it('shows no handle when the handle did not match', async () => {
+      stubFetch(() => page([handleHit({ channel_handle_match: null })]))
+      await mount('/search?q=bwb')
+      expect(screen.getByRole('listitem').querySelector('.muted')?.textContent).not.toContain('@')
+    })
+
+    it('shows the handle as text, never HTML', async () => {
+      stubFetch(() => page([handleHit({ channel_handle_match: [{ text: '@<b>x</b>', match: true }] })]))
+      await mount('/search?q=x')
+      expect(document.querySelector('b')).toBeNull()
+      expect(document.querySelector('mark')?.textContent).toBe('@<b>x</b>')
+    })
+
+    it('shows the handle beside a channel with no link (no channel id)', async () => {
+      stubFetch(() => page([handleHit({ channel_id: null })]))
+      await mount('/search?q=businesswithbrian')
+      expect(screen.getByRole('listitem').querySelector('.muted')?.textContent).toContain('@BusinessWithBrian')
     })
   })
 
