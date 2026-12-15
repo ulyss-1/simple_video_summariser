@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api'
 import { WIDE_QUERY } from '../lib/ops'
 import { PROGRESS_POLL_MS } from '../lib/progress'
+import { NARROW_LAYOUT_QUERY } from '../lib/useMediaQuery'
 import { Ops } from './Ops'
 
 const user = setupUser
@@ -2017,7 +2018,10 @@ describe('narrow job cards and the wide table (#462, #465)', () => {
       addEventListener: (_: string, l: () => void) => listeners.add(l),
       removeEventListener: (_: string, l: () => void) => listeners.delete(l),
     }
+    // The queue depth has its own 640 px switch (#466); here it stays a table.
+    const depthMq = { matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }
     vi.stubGlobal('matchMedia', (q: string) => {
+      if (q === NARROW_LAYOUT_QUERY) return depthMq
       if (q !== WIDE_QUERY) throw new Error(`unexpected media query ${q}`)
       return mq
     })
@@ -2277,5 +2281,117 @@ describe('narrow job cards and the wide table (#462, #465)', () => {
       d.resolve(json(job(12, { state: 'pending' })))
     })
     await settle()
+  })
+})
+
+describe('queue depth cards and the table (#466)', () => {
+  /** Stubs matchMedia for the 640 px query; the returned function flips it and fires the change event. */
+  function stubWidth(wide: boolean) {
+    const listeners = new Set<() => void>()
+    const mq = {
+      matches: wide,
+      addEventListener: (_: string, l: () => void) => listeners.add(l),
+      removeEventListener: (_: string, l: () => void) => listeners.delete(l),
+    }
+    // The jobs list has its own 1152 px switch (#465); here it stays a table.
+    const jobsMq = { matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }
+    vi.stubGlobal('matchMedia', (q: string) => {
+      if (q === WIDE_QUERY) return jobsMq
+      if (q !== NARROW_LAYOUT_QUERY) throw new Error(`unexpected media query ${q}`)
+      return mq
+    })
+    return (next: boolean) => {
+      mq.matches = next
+      act(() => listeners.forEach((l) => l()))
+    }
+  }
+
+  const region = () => screen.getByRole('region', { name: 'Queue depth by kind' })
+  const cards = () => within(region()).queryAllByRole('listitem')
+  const QUEUE = { ingest: { running: 1, done: 123456, dead: 5678 }, transcribe: { pending: 2 } }
+  const factsOf = (card: HTMLElement) =>
+    Array.from(card.querySelectorAll('.ops__fact')).map((f) => [
+      f.querySelector('dt')?.textContent,
+      f.querySelector('dd')?.textContent,
+    ])
+
+  it('narrow: no table, column header or row; one list item per kind with every state labelled, 0 included', async () => {
+    stubWidth(false)
+    stubFetch(api({ health: () => health(QUEUE) }))
+    await mount()
+    expect(within(region()).queryByRole('table')).toBeNull()
+    expect(within(region()).queryAllByRole('columnheader')).toHaveLength(0)
+    expect(within(region()).queryAllByRole('row')).toHaveLength(0)
+    expect(cards()).toHaveLength(3)
+    expect(cards().map((c) => c.querySelector('.ops__job-head')?.textContent)).toEqual(['ingest', 'transcribe', 'analyze'])
+    expect(factsOf(cards()[0] as HTMLElement)).toEqual([
+      ['pending', '0'],
+      ['running', '1'],
+      ['done', '123456'],
+      ['dead', '5678'],
+    ])
+    expect(factsOf(cards()[2] as HTMLElement).every(([, n]) => n === '0')).toBe(true)
+    expect(region().hasAttribute('tabindex')).toBe(false)
+    expect(within(depthSection()).getByText('5678 dead jobs')).toBeTruthy()
+  })
+
+  const depthSection = () => screen.getByRole('region', { name: 'Queue depth' })
+
+  it('narrow: an unknown kind and state also show', async () => {
+    stubWidth(false)
+    stubFetch(api({ health: () => health({ notify: { pending: 4, snoozed: 9 } }) }))
+    await mount()
+    expect(cards()).toHaveLength(4)
+    const notify = cards()[3] as HTMLElement
+    expect(notify.querySelector('.ops__job-head')?.textContent).toBe('notify')
+    expect(factsOf(notify)).toEqual([
+      ['pending', '4'],
+      ['running', '0'],
+      ['done', '0'],
+      ['dead', '0'],
+      ['snoozed', '9'],
+    ])
+  })
+
+  it('wide: the table with the same headers, no list items, a focusable region', async () => {
+    stubWidth(true)
+    stubFetch(api({ health: () => health(QUEUE) }))
+    await mount()
+    expect(
+      within(region())
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Kind', 'pending', 'running', 'done', 'dead'])
+    expect(cards()).toHaveLength(0)
+    expect(region().getAttribute('tabindex')).toBe('0')
+  })
+
+  it('without matchMedia it is the table', async () => {
+    stubFetch(api({ health: () => health(QUEUE) }))
+    await mount()
+    expect(within(region()).getByRole('table')).toBeTruthy()
+    expect(cards()).toHaveLength(0)
+  })
+
+  it('crossing 640 px flips the layout without a reload and keeps the numbers', async () => {
+    const setWide = stubWidth(false)
+    stubFetch(api({ health: () => health(QUEUE) }))
+    await mount()
+    expect(cards()).toHaveLength(3)
+    setWide(true)
+    expect(within(region()).getByRole('table')).toBeTruthy()
+    expect(cards()).toHaveLength(0)
+    setWide(false)
+    expect(within(region()).queryByRole('table')).toBeNull()
+    expect(cards()).toHaveLength(3)
+  })
+
+  it('loading, error and the dead line are the same in the narrow layout', async () => {
+    stubWidth(false)
+    stubFetch(api({ health: () => new Response('{}', { status: 503 }) }))
+    await mount()
+    expect(within(depthSection()).getByText('Queue depth unavailable: the database is down')).toBeTruthy()
+    expect(within(depthSection()).getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(within(depthSection()).queryByRole('region', { name: 'Queue depth by kind' })).toBeNull()
   })
 })

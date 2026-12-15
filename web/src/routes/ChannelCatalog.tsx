@@ -32,6 +32,7 @@ import {
 } from '../lib/channelCatalog'
 import { deleteConfirmText, unfollowConfirmText } from '../lib/channelConfirm'
 import { publishedDate } from '../lib/library'
+import { searchChannelHref } from '../lib/search'
 import { toggleInSet } from '../lib/selection'
 
 /** Longer descriptions are cut to this many characters until the reader expands them. */
@@ -152,7 +153,8 @@ function CatalogView({ channelId }: { channelId: string }) {
     <section className="page">
       <h1>Channel catalog</h1>
       <p className="muted">
-        Channel <code>{channelId}</code> · <Link to={`/?channel=${channelId}`}>Videos from this channel</Link> ·{' '}
+        Channel <code>{channelId}</code> · <Link className="link-target" to={`/?channel=${channelId}`}>Videos from this channel</Link> ·{' '}
+        <Link className="link-target" to={searchChannelHref([channelId])}>Search this channel</Link> ·{' '}
         <Link to="/channels/add">Add another channel</Link>
       </p>
 

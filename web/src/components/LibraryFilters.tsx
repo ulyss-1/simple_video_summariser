@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { useChannels } from "../hooks/useChannels";
+import { searchChannelHref } from "../lib/search";
 import {
   atChannelCap,
   hasFilters,
@@ -248,8 +249,18 @@ export function LibraryFilters({
             </span>
           )}
           {state.channels.length === 1 && (
-            <Link to={`/channels/${state.channels[0]}/catalog`}>
+            <Link
+              className="link-target"
+              to={`/channels/${state.channels[0]}/catalog`}
+            >
               Manage channel
+            </Link>
+          )}
+          {state.channels.length > 0 && (
+            <Link className="link-target" to={searchChannelHref(state.channels)}>
+              {state.channels.length === 1
+                ? "Search this channel"
+                : "Search these channels"}
             </Link>
           )}
         </div>

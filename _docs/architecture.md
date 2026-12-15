@@ -1524,7 +1524,10 @@ web/src/
   list loads or when the channel is not in it. A result's channel name is a link that replaces the filter
   with that channel. Any filter change resets to page 1. Chip removal, submit and Next/Previous pass
   `KEEP_SCROLL`; the channel link passes it and then calls `showListTop` on the `Results` heading (Search
-  paging and submit do not yet scroll to the list top: #477).
+  paging and submit do not yet scroll to the list top: #477). Entry points (#478): a "Search this
+  channel" link on the Library's active-filter group ("Search these channels" for several ticked), on
+  each Channels row and in the catalog header, all built by `searchChannelHref(ids)` in `lib/search.ts`
+  (`/search?channel=...`, no `q`, no request until a query is submitted).
 - **List controls keep the scroll; paging scrolls to the list top (#460).**
   A control that only changes how a list is shown passes
   `preventScrollReset` (`KEEP_SCROLL` in `lib/scroll.ts`), so `ScrollRestoration`
@@ -1585,6 +1588,7 @@ web/src/
   Recently deleted (#466 item 1) follows the same pattern with the narrower switch `NARROW_LAYOUT_QUERY` (`(min-width: 640px)`,
   `lib/useMediaQuery.ts`, the only place that literal is written): one card per tombstone below 640 px, the table from there up; the
   per-row state (confirming, done, conflict, busy, error) lives in the list component so crossing 640 px keeps an open confirmation.
+  The Ops queue depth (#466 item 2) uses the same 640 px switch: one card per kind (kind, then a `<dl>` of every state, `dead` last, unknown kinds and states included), the table from 640 px up; the region keeps its label "Queue depth by kind", and the card list has no `tabIndex`.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While

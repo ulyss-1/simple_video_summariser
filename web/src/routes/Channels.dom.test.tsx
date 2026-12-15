@@ -274,6 +274,22 @@ describe("the list", () => {
     expect(rowOf("Channel c").querySelectorAll(".channel-row__body > p")).toHaveLength(2);
   });
 
+  it("every row has a Search this channel link, also for a not-followed row", async () => {
+    rows = [channel(A), channel(B, { active: false })];
+    mount();
+    await loaded();
+    for (const [id, title] of [
+      [A, "Channel a"],
+      [B, "Channel b"],
+    ] as const) {
+      const link = within(rowOf(title)).getByRole("link", {
+        name: `Search this channel: ${title}`,
+      });
+      expect(link.getAttribute("href")).toBe(`/search?channel=${id}`);
+      expect(link.textContent).toBe("Search this channel");
+    }
+  });
+
   it("the main-nav Add channel link is separate from the page link", async () => {
     mount();
     await loaded();
