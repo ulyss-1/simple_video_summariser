@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -52,25 +53,57 @@ if args[:1] == ["inspect"]:
     sys.exit(0)
 if args[:2] == ["volume", "inspect"]:
     sys.exit(0 if sc.get("volume", True) else 1)
+if args[:2] == ["image", "inspect"]:
+    sys.exit(1 if args[-1] in sc.get("missing_images", []) else 0)
 if args[:1] == ["compose"]:
     rest = args[1:]
     while rest and rest[0] in ("-p", "-f"):
         rest = rest[2:]
     sub = rest[0]
+    # What the failed deploy did to the database is scripted through the phase
+    # markers: "after_up" overrides the revision query once `up` has run.
+    mark = d / "phase"
+    phase = mark.read_text() if mark.exists() else ""
+    after = sc.get("after_up", {}) if phase == "upped" else {}
+    if sub == "run":
+        mark.write_text("migrated")
+    if sub == "build":
+        # What the state file said while the attempt was running.
+        (d / "state_at_build.json").write_text(
+            (Path(os.environ["YTDIGEST_DEPLOY_STATE_DIR"]) / "state.json").read_text())
     if sub == "ps":
-        if sc.get("db_running", True):
+        if sc.get("db_running", True) and after.get("db_running", True):
             print("dbcontainerid")
         sys.exit(0)
     if sub == "exec":
-        rev = sc.get("db_rev", "")
+        if after.get("exec_fails"):
+            sys.exit(1)
+        rev = after.get("db_rev", sc.get("db_rev", ""))
         if "to_regclass" in rest[-1]:
             print("t" if rev else "f")
         else:
             print(rev)
         sys.exit(0)
     if sub == "config":
-        print("\n".join(["db", "deps", "migrate", "api", "web", "planner", "analyzer", "transcriber"]))
+        names = ["db", "deps", "migrate", "api", "web", "planner", "analyzer", "transcriber"]
+        print("\n".join(names + sc.get("extra_services", [])))
         sys.exit(0)
+    if sub == "up":
+        mark.write_text("upped")
+        if os.getenv("IMAGE_TAG") == sc.get("probe_lock_tag"):
+            import fcntl
+            with open(Path(os.environ["YTDIGEST_DEPLOY_STATE_DIR"]) / "deploy.lock", "a") as lk:
+                try:
+                    fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    (d / "lock_probe").write_text("free")
+                except BlockingIOError:
+                    (d / "lock_probe").write_text("held")
+        (d / "current_tag").write_text(os.getenv("IMAGE_TAG") or "")
+        for svc in rest:
+            if svc in sc.get("fail_services", []):
+                sys.exit(1)
+        if os.getenv("IMAGE_TAG") in sc.get("fail_up_tags", []):
+            sys.exit(1)
     sys.exit(fail.get(sub, 0))
 sys.exit(0)
 '''
@@ -82,7 +115,10 @@ d = Path(os.getenv("STUB_DIR", ""))
 sc = json.loads((d / "scenario.json").read_text())
 with (d / "calls.jsonl").open("a") as fh:
     fh.write(json.dumps({"tool": "curl", "args": sys.argv[1:]}) + "\n")
-sys.exit(0 if sc.get("healthy", True) else 22)
+tag_file = d / "current_tag"
+tag = tag_file.read_text() if tag_file.exists() else ""
+bad = not sc.get("healthy", True) or tag in sc.get("unhealthy_tags", [])
+sys.exit(22 if bad else 0)
 '''
 
 SYSTEMCTL_STUB = r'''#!{python}
@@ -136,7 +172,8 @@ class Rig:
             "PATH": f"{self.stub / 'bin'}:/usr/bin:/bin",
             "STUB_DIR": str(self.stub),
             "YTDIGEST_DEPLOY_STATE_DIR": str(self.state),
-            "YTDIGEST_DEPLOY_HEALTH_TIMEOUT_SEC": "0",
+            "DEPLOY_HEALTH_TIMEOUT_SEC": "1",
+            "YTDIGEST_DEPLOY_HEALTH_INTERVAL_SEC": "0.1",
             **env,
         }
         return subprocess.run(
@@ -151,17 +188,27 @@ class Rig:
         return [json.loads(ln) for ln in path.read_text().splitlines()]
 
     def compose_subs(self) -> list[str]:
-        """The Compose subcommand of each compose call, plus pg-backup and curl."""
-        out = []
+        """The Compose subcommand of each compose call, plus pg-backup and curl.
+
+        A run of identical curl polls is one entry: how often the health
+        check polled before the deadline is not what the tests are about.
+        """
+        out: list[str] = []
         for c in self.calls():
             if c["tool"] == "docker" and c["args"][:1] == ["compose"]:
                 rest = c["args"][1:]
                 while rest and rest[0] in ("-p", "-f"):
                     rest = rest[2:]
                 out.append("run " + rest[-1] if rest[0] == "run" else rest[0])
-            elif c["tool"] in ("pg-backup", "curl"):
+            elif c["tool"] in ("pg-backup", "curl") and out[-1:] != [c["tool"]]:
                 out.append(c["tool"])
         return out
+
+    def up_calls(self) -> list[dict[str, Any]]:
+        return [
+            c for c in self.calls()
+            if c["tool"] == "docker" and c["args"][:1] == ["compose"] and "up" in c["args"]
+        ]
 
     def state_json(self) -> dict[str, Any]:
         data: dict[str, Any] = json.loads((self.state / "state.json").read_text())
@@ -338,7 +385,7 @@ def test_a_deploy_runs_the_stages_in_order_with_explicit_project_files_and_the_t
     rig.scenario(db_rev="0002")
     res = rig.run("v1.1.0")
     assert res.returncode == 0, res.stderr
-    assert rig.compose_subs() == ["ps", "exec", "exec", "build", "pg-backup", "run migrate", "up", "curl"]
+    assert rig.compose_subs() == ["ps", "exec", "exec", "config", "build", "pg-backup", "run migrate", "up", "curl"]
     for c in rig.calls():
         if c["tool"] == "docker" and c["args"][:1] == ["compose"]:
             assert c["args"][1:5] == ["-p", "ytdigest", "-f", "compose.yml"]
@@ -381,7 +428,7 @@ def test_no_backup_when_the_tag_brings_no_new_alembic_revision(rig: Rig) -> None
 def test_a_fresh_host_without_a_database_needs_no_backup(rig: Rig) -> None:
     rig.scenario(db_running=False, volume=False)
     assert rig.run("v1.0.0").returncode == 0
-    assert rig.compose_subs() == ["ps", "build", "run migrate", "up", "curl"]
+    assert rig.compose_subs() == ["ps", "config", "build", "run migrate", "up", "curl"]
 
 
 def test_a_stopped_db_with_an_existing_volume_is_refused(rig: Rig) -> None:
@@ -464,36 +511,33 @@ def test_a_failure_before_migrate_leaves_the_old_state_and_exits_non_zero(
     st = rig.state_json()
     assert st["last_good"] == good_before
     assert st["last_attempt"]["tag"] == "v1.1.0"
-    assert st["last_attempt"]["result"] == "failed"
+    assert st["last_attempt"]["result"] == "failed_before_up"
     assert st["last_attempt"]["stage"] == stage
 
 
-@pytest.mark.parametrize(
-    ("scenario", "stage"),
-    [({"fail": {"run": 1}}, "migrate"), ({"fail": {"up": 1}}, "up"), ({"healthy": False}, "health")],
-)
-def test_a_failure_from_migrate_on_names_the_stage_the_previous_tag_and_the_rollback(
-    rig: Rig, scenario: dict[str, Any], stage: str
+def test_a_failed_migrate_names_the_stage_the_previous_tag_and_the_rollback_and_restores_nothing(
+    rig: Rig,
 ) -> None:
     assert rig.run("v1.0.0").returncode == 0
-    rig.scenario(db_rev="0002", **scenario)
+    rig.scenario(db_rev="0002", fail={"run": 1})
     res = rig.run("v1.1.0")
-    assert res.returncode != 0
-    assert f"FAILED stage={stage}" in res.stderr
+    assert res.returncode == 1
+    assert "FAILED stage=migrate" in res.stderr
     assert res.stderr.count("ytdigest-deploy: FAILED") == 1, res.stderr
     assert "previous tag: v1.0.0" in res.stderr
     assert "rollback: ops/host/deploy.sh v1.0.0 --allow-schema-behind" in res.stderr
     assert "pre-deploy backup snapshot: 0123abcd4567ef" in res.stderr
+    assert len(rig.up_calls()) == 1   # the v1.0.0 deploy's own `up`; nothing was recreated after it
     st = rig.state_json()
     assert st["last_good"]["tag"] == "v1.0.0"
-    assert st["last_attempt"]["result"] == "failed"
-    assert st["last_attempt"]["stage"] == stage
+    assert st["last_attempt"]["result"] == "failed_before_up"
+    assert st["last_attempt"]["stage"] == "migrate"
 
 
-def test_a_failed_health_check_without_a_schema_change_suggests_a_plain_rollback(rig: Rig) -> None:
+def test_a_failed_migrate_without_a_schema_change_suggests_a_plain_rollback(rig: Rig) -> None:
     rig.scenario(db_rev="0003")
     assert rig.run("v1.0.0", "--allow-schema-behind").returncode == 0
-    rig.scenario(db_rev="0003", healthy=False)
+    rig.scenario(db_rev="0003", fail={"run": 1})
     res = rig.run("v1.1.0")
     assert "rollback: ops/host/deploy.sh v1.0.0\n" in res.stderr + "\n"
     assert "--allow-schema-behind" not in res.stderr
@@ -586,6 +630,326 @@ def test_status_prints_the_state_file(rig: Rig) -> None:
     assert json.loads(rig.run("--status").stdout)["last_good"]["tag"] == "v1.0.0"
 
 
+# ---- the health gate and the automatic rollback (#409) ---------------------------------------
+
+SNAPSHOT = "0123abcd4567ef"
+RESULTS_THAT_BLOCK_TIMER = (
+    "failed_before_up", "failed_rolled_back", "failed_no_rollback", "failed_rollback_failed",
+)
+
+
+def _deployed_v100(rig: Rig) -> None:
+    """v1.0.0 (Alembic head 0002) is the last good deploy; the stub log is cleared."""
+    rig.scenario(db_rev="0002")
+    assert rig.run("v1.0.0").returncode == 0
+    for name in ("calls.jsonl", "phase", "current_tag"):
+        (rig.stub / name).unlink(missing_ok=True)
+
+
+def _write_state(rig: Rig, attempt: dict[str, Any], good: dict[str, Any]) -> None:
+    """The state file as the script writes it: one object per line."""
+    (rig.state / "state.json").write_text(
+        f'{{\n  "last_attempt": {json.dumps(attempt)},\n  "last_good": {json.dumps(good)}\n}}\n'
+    )
+
+
+def _compose_f_list(call: dict[str, Any]) -> list[str]:
+    args = call["args"]
+    out: list[str] = []
+    i = 1
+    while args[i] in ("-p", "-f"):
+        out += args[i:i + 2]
+        i += 2
+    return out
+
+
+def test_an_unhealthy_new_tag_with_an_unchanged_revision_is_rolled_back_to_the_last_good_tag(
+    rig: Rig,
+) -> None:
+    rig.write_env(
+        "COMPOSE_FILE=compose.yml:compose.anthropic.yml:compose.tunnel.yml\n"
+        "ANTHROPIC_API_KEY_FILE=/home/d/.config/ytdigest/k\nCLOUDFLARED_TUNNEL_ID=abc\n"
+    )
+    _deployed_v100(rig)
+    good_before = rig.state_json()["last_good"]
+    rig.scenario(db_rev="0002", unhealthy_tags=["v1.1.0"])
+    res = rig.run("v1.1.0")
+    assert res.returncode == 3, res.stderr
+    # Two recreates: the failed tag, then the restored one, with identical -p/-f lists.
+    first, second = rig.up_calls()
+    assert first["image_tag"] == "v1.1.0"
+    assert second["image_tag"] == "v1.0.0"
+    assert _compose_f_list(first) == _compose_f_list(second) == [
+        "-p", "ytdigest", "-f", "compose.yml", "-f", "compose.anthropic.yml", "-f", "compose.tunnel.yml",
+    ]
+    assert "--no-deps" in second["args"] and "--no-build" in second["args"]
+    # Nothing but `up` changes the stack after the failed gate: no migrate, build, down or volume flag.
+    after = rig.calls()[rig.calls().index(first) + 1:]
+    for c in after:
+        if c["tool"] != "docker":
+            continue
+        assert "build" not in c["args"] and "down" not in c["args"]
+        assert "run" not in c["args"] and "migrate" not in c["args"]
+        assert "-v" not in c["args"] and "--volumes" not in c["args"]
+        assert "compose.override.yml" not in c["args"]
+    assert [c["tool"] for c in after if c["tool"] == "pg-backup"] == []
+    # The files of the restored tag are checked out.
+    assert rig.head() == _git(rig.prod, "rev-parse", "v1.0.0^{commit}")
+    st = rig.state_json()
+    assert st["last_good"] == good_before
+    assert st["last_attempt"]["tag"] == "v1.1.0"
+    assert st["last_attempt"]["result"] == "failed_rolled_back"
+    assert st["last_attempt"]["stage"] == "health"
+    assert (rig.state / "state.json").stat().st_mode & 0o777 == 0o600
+    # The report names, in this order: the failed tag, stage and reason, the restored tag, the seconds.
+    line = next(ln for ln in res.stderr.splitlines() if "ROLLED BACK" in ln)
+    order = ["failed tag=v1.1.0", "stage=health", "reason=", "restored tag=v1.0.0", "rollback took "]
+    assert [line.index(x) for x in order] == sorted(line.index(x) for x in order)
+    assert re.search(r"rollback took \d+s", line)
+    assert "outcome=failed_rolled_back" in (rig.state / "deploy.log").read_text()
+
+
+def test_a_failed_up_wait_is_rolled_back_like_a_failed_health_check(rig: Rig) -> None:
+    _deployed_v100(rig)
+    rig.scenario(db_rev="0002", fail_up_tags=["v1.1.0"])
+    res = rig.run("v1.1.0")
+    assert res.returncode == 3, res.stderr
+    assert "stage=up" in res.stderr
+    assert [c["image_tag"] for c in rig.up_calls()] == ["v1.1.0", "v1.0.0"]
+    assert rig.state_json()["last_attempt"]["result"] == "failed_rolled_back"
+
+
+def test_a_changed_revision_is_never_rolled_back_and_the_hand_off_names_tag_snapshot_and_steps(
+    rig: Rig,
+) -> None:
+    _deployed_v100(rig)
+    rig.scenario(db_rev="0002", unhealthy_tags=["v1.1.0"], after_up={"db_rev": "0003"})
+    res = rig.run("v1.1.0")
+    assert res.returncode == 1
+    assert [c["image_tag"] for c in rig.up_calls()] == ["v1.1.0"]   # zero further `up`
+    assert rig.head() == _git(rig.prod, "rev-parse", "v1.1.0^{commit}")   # the stack is left as it is
+    for needle in (
+        "no automatic rollback", "migration", "last-good tag: v1.0.0",
+        f"pre-deploy backup snapshot: {SNAPSHOT}", "manual steps",
+        f"pg-restore-drill.sh --snapshot {SNAPSHOT}", "_docs/backup-restore.md",
+        "ops/host/deploy.sh v1.0.0", "fix forward", "ops/host/deploy.sh <new tag>",
+    ):
+        assert needle in res.stderr, needle
+    st = rig.state_json()
+    assert st["last_attempt"]["result"] == "failed_no_rollback"
+    assert st["last_good"]["tag"] == "v1.0.0"
+
+
+@pytest.mark.parametrize(
+    "after", [{"exec_fails": True}, {"db_running": False}, {"db_rev": ""}], ids=["query-fails", "db-down", "empty"]
+)
+def test_an_unknown_revision_is_treated_as_unsafe_and_the_reason_says_so(
+    rig: Rig, after: dict[str, Any]
+) -> None:
+    _deployed_v100(rig)
+    rig.scenario(db_rev="0002", unhealthy_tags=["v1.1.0"], after_up=after)
+    res = rig.run("v1.1.0")
+    assert res.returncode == 1
+    assert "revision is unknown" in res.stderr
+    assert len(rig.up_calls()) == 1
+    assert f"pre-deploy backup snapshot: {SNAPSHOT}" in res.stderr
+    assert rig.state_json()["last_attempt"]["result"] == "failed_no_rollback"
+
+
+def test_the_first_production_deploy_has_nothing_to_roll_back_to(rig: Rig) -> None:
+    rig.scenario(db_rev="0002", healthy=False)
+    res = rig.run("v1.0.0")
+    assert res.returncode == 1
+    assert "no last-good deploy is recorded" in res.stderr
+    assert "last-good tag: none recorded" in res.stderr
+    assert len(rig.up_calls()) == 1
+    st = rig.state_json()
+    assert st["last_attempt"]["result"] == "failed_no_rollback"
+    assert st["last_good"] is None
+
+
+def test_an_unreadable_state_file_means_no_last_good_and_no_rollback(rig: Rig) -> None:
+    _deployed_v100(rig)
+    (rig.state / "state.json").write_text("not json at all\n")
+    rig.scenario(db_rev="0002", healthy=False)
+    res = rig.run("v1.1.0")
+    assert res.returncode == 1
+    assert "no last-good deploy is recorded" in res.stderr
+    assert len(rig.up_calls()) == 1
+
+
+def test_a_pruned_last_good_image_blocks_the_rollback_and_is_named(rig: Rig) -> None:
+    _deployed_v100(rig)
+    rig.scenario(db_rev="0002", unhealthy_tags=["v1.1.0"], missing_images=["ytdigest-whisper:v1.0.0"])
+    res = rig.run("v1.1.0")
+    assert res.returncode == 1
+    assert "image ytdigest-whisper:v1.0.0 is not on this host" in res.stderr
+    assert "rebuild it with: ops/host/deploy.sh v1.0.0" in res.stderr
+    assert len(rig.up_calls()) == 1
+    assert rig.state_json()["last_attempt"]["result"] == "failed_no_rollback"
+
+
+def test_no_rollback_switches_the_automatic_rollback_off_for_one_run(rig: Rig) -> None:
+    _deployed_v100(rig)
+    rig.scenario(db_rev="0002", unhealthy_tags=["v1.1.0"])
+    res = rig.run("v1.1.0", "--no-rollback")
+    assert res.returncode == 1
+    assert "switched off for this run" in res.stderr
+    assert len(rig.up_calls()) == 1
+    assert rig.state_json()["last_attempt"]["result"] == "failed_no_rollback"
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [{"fail_up_tags": ["v1.0.0"]}, {"healthy": False}],
+    ids=["rollback-up-fails", "rollback-health-fails"],
+)
+def test_a_failing_rollback_is_attempted_once_and_both_failures_are_reported(
+    rig: Rig, scenario: dict[str, Any]
+) -> None:
+    _deployed_v100(rig)
+    rig.scenario(db_rev="0002", unhealthy_tags=["v1.1.0"], **scenario)
+    res = rig.run("v1.1.0")
+    assert res.returncode == 4, res.stderr   # distinct from the single failure (1) and a rollback (3)
+    assert [c["image_tag"] for c in rig.up_calls()] == ["v1.1.0", "v1.0.0"]   # exactly one attempt
+    assert "deploy of v1.1.0 failed at stage=health" in res.stderr or "stage=up" in res.stderr
+    assert "rollback to v1.0.0 failed at stage=" in res.stderr
+    assert "no retry" in res.stderr
+    assert f"pre-deploy backup snapshot: {SNAPSHOT}" in res.stderr
+    assert "manual steps" in res.stderr
+    st = rig.state_json()
+    assert st["last_attempt"]["result"] == "failed_rollback_failed"
+    assert st["last_good"]["tag"] == "v1.0.0"
+
+
+def test_an_unhealthy_cloudflared_alone_does_not_roll_the_code_back(rig: Rig) -> None:
+    rig.write_env("COMPOSE_FILE=compose.yml:compose.tunnel.yml\nCLOUDFLARED_TUNNEL_ID=abc\n")
+    _deployed_v100(rig)
+    rig.scenario(db_rev="0002", extra_services=["cloudflared"], fail_services=["cloudflared"])
+    res = rig.run("v1.1.0")
+    assert res.returncode == 5, res.stderr
+    assert "FAILED stage=cloudflared" in res.stderr
+    core, tunnel = rig.up_calls()
+    assert "cloudflared" not in core["args"] and core["image_tag"] == "v1.1.0"
+    assert tunnel["args"][-1] == "cloudflared" and "--no-deps" in tunnel["args"]
+    assert [c["image_tag"] for c in rig.up_calls()] == ["v1.1.0", "v1.1.0"]   # no restore of v1.0.0
+    assert rig.head() == _git(rig.prod, "rev-parse", "v1.1.0^{commit}")
+    # The tunnel starts only after the core services passed the gate.
+    assert rig.compose_subs()[-3:] == ["up", "curl", "up"]
+    st = rig.state_json()
+    assert st["last_attempt"]["result"] == "failed_no_rollback"
+    assert st["last_attempt"]["stage"] == "cloudflared"
+    assert st["last_good"]["tag"] == "v1.0.0"
+
+
+def test_a_healthy_cloudflared_is_started_after_the_core_gate_and_the_deploy_is_ok(rig: Rig) -> None:
+    rig.write_env("COMPOSE_FILE=compose.yml:compose.tunnel.yml\nCLOUDFLARED_TUNNEL_ID=abc\n")
+    rig.scenario(db_rev="0002", extra_services=["cloudflared"])
+    assert rig.run("v1.1.0").returncode == 0
+    assert rig.compose_subs()[-3:] == ["up", "curl", "up"]
+    assert rig.state_json()["last_good"]["tag"] == "v1.1.0"
+
+
+def test_the_health_deadline_is_injectable_and_a_hung_gate_ends_inside_it(rig: Rig) -> None:
+    rig.scenario(db_rev="0002", healthy=False)
+    started = time.monotonic()
+    res = rig.run("v1.0.0", DEPLOY_HEALTH_TIMEOUT_SEC="2")
+    took = time.monotonic() - started
+    assert res.returncode == 1
+    assert "not healthy within 2s" in res.stderr
+    assert took < 2 + 10, f"the gate overran its 2 s deadline: {took:.1f}s"   # margin: git, stubs
+    (up,) = rig.up_calls()
+    assert up["args"][up["args"].index("--wait-timeout") + 1] == "2"
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "abc", "1.5", "30s", "1 2"])
+def test_a_bad_health_deadline_is_refused_before_the_deploy_starts(rig: Rig, value: str) -> None:
+    res = rig.run("v1.0.0", DEPLOY_HEALTH_TIMEOUT_SEC=value)
+    _one_line_refusal(res, "DEPLOY_HEALTH_TIMEOUT_SEC must be a positive integer")
+    assert rig.calls() == []
+    assert not (rig.state / "state.json").exists()
+
+
+def test_the_deadline_defaults_to_300_seconds(rig: Rig) -> None:
+    assert rig.run("v1.0.0", DEPLOY_HEALTH_TIMEOUT_SEC="").returncode == 0   # empty means unset
+    (up,) = rig.up_calls()
+    assert up["args"][up["args"].index("--wait-timeout") + 1] == "300"
+
+
+def test_the_attempt_is_marked_started_while_it_runs_and_a_started_leftover_is_reported(rig: Rig) -> None:
+    _deployed_v100(rig)
+    assert rig.run("v1.1.0").returncode == 0
+    during = json.loads((rig.stub / "state_at_build.json").read_text())
+    assert during["last_attempt"]["result"] == "started"
+    assert during["last_attempt"]["tag"] == "v1.1.0"
+    assert during["last_attempt"]["alembic_head"] == "0003"
+    assert during["last_attempt"]["db_before"] == "0002"
+    assert during["last_good"]["tag"] == "v1.0.0"   # a started attempt is never last-good
+    # A script killed in that state leaves it behind: the next run says so and does not trust it.
+    _write_state(rig, during["last_attempt"], during["last_good"])
+    res = rig.run("v1.1.0")
+    assert res.returncode == 0, res.stderr
+    assert "event=unfinished tag=v1.1.0" in res.stdout
+    assert "previous attempt did not finish" in res.stdout
+    assert rig.state_json()["last_good"]["tag"] == "v1.1.0"
+
+
+@pytest.mark.parametrize("result", RESULTS_THAT_BLOCK_TIMER)
+def test_the_timer_never_redeploys_a_tag_with_a_failure_result_but_a_person_can(
+    rig: Rig, result: str
+) -> None:
+    assert rig.run("v1.0.0").returncode == 0
+    st = rig.state_json()
+    _write_state(
+        rig, {**st["last_attempt"], "tag": "v1.1.0", "result": result, "stage": "health"}, st["last_good"]
+    )
+    (rig.stub / "calls.jsonl").unlink()
+    res = rig.run("--latest")
+    assert res.returncode == 0
+    assert f"reason=last-attempt-failed result={result}" in res.stdout
+    assert "--retry-failed" in res.stdout
+    assert len(res.stdout.strip().splitlines()) == 1
+    assert rig.calls() == []
+    retry = rig.run("--latest", "--retry-failed")
+    assert retry.returncode == 0, retry.stderr
+    assert rig.state_json()["last_good"]["tag"] == "v1.1.0"
+
+
+def test_a_rolled_back_tag_is_not_retried_by_the_timer(rig: Rig) -> None:
+    _deployed_v100(rig)
+    rig.scenario(db_rev="0002", unhealthy_tags=["v1.1.0"])
+    assert rig.run("--latest").returncode == 3
+    (rig.stub / "calls.jsonl").unlink()
+    again = rig.run("--latest")
+    assert again.returncode == 0
+    assert "reason=last-attempt-failed" in again.stdout
+    assert rig.calls() == []
+
+
+def test_retry_failed_only_applies_to_latest(rig: Rig) -> None:
+    _one_line_refusal(rig.run("v1.0.0", "--retry-failed"), "only applies to --latest")
+
+
+def test_the_lock_is_held_while_the_rollback_runs(rig: Rig) -> None:
+    _deployed_v100(rig)
+    rig.scenario(db_rev="0002", unhealthy_tags=["v1.1.0"], probe_lock_tag="v1.0.0")
+    assert rig.run("v1.1.0").returncode == 3
+    assert (rig.stub / "lock_probe").read_text() == "held"
+
+
+def test_no_migration_runs_outside_a_transaction_so_a_failed_migrate_leaves_the_revision_unchanged() -> None:
+    """The safety test of the rollback is revision equality; it holds because Alembic's DDL is transactional."""
+    risky = re.compile(
+        r"autocommit_block|transaction_per_migration|isolation_level|AUTOCOMMIT|CONCURRENTLY\s|execute\(\s*[\"']\s*COMMIT"
+    )
+    hits = [
+        str(p.relative_to(ROOT))
+        for p in sorted((ROOT / "migrations").rglob("*.py"))
+        if risky.search(p.read_text())
+    ]
+    assert hits == [], f"migrations that opt out of the one-transaction run: {hits}"
+
+
 # ---- static -------------------------------------------------------------------------------
 
 
@@ -634,6 +998,13 @@ def test_the_runbook_covers_releases_rollback_settings_and_the_move() -> None:
         "systemctl enable --now ytdigest-deploy.timer",
         "Suspend and lid-close",
         "ops/host/deploy.sh --compose",
+        "DEPLOY_HEALTH_TIMEOUT_SEC",
+        "--no-rollback",
+        "--retry-failed",
+        "failed_rollback_failed",
+        "cancels running jobs",
+        "never runs `migrate`",
+        "previous attempt did not finish",
     ):
         assert needle.lower() in section.lower(), needle
     # Cut-over begins with a fresh backup, before anything is recreated.

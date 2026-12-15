@@ -797,20 +797,120 @@ ops/host/deploy.sh --status      # state.json: last attempt and last good deploy
 3. **Build** all images as `:<tag>`.
 4. **Backup** with `ops/host/pg-backup.sh` when the tag brings a new Alembic
    revision; it prints the snapshot id.
-5. **`run --rm migrate`**, then **`up -d --wait`**, then a **health check** of
-   `http://127.0.0.1:8080/api/healthz` with a bounded deadline (180 s;
-   `YTDIGEST_DEPLOY_HEALTH_TIMEOUT_SEC`).
+5. **`run --rm migrate`**, then **the gate**: `up -d --wait` of the core
+   services and a **health check** of `http://127.0.0.1:8080/api/healthz`,
+   both inside one deadline (see "Health gate and automatic rollback").
+6. **`cloudflared`**, when the tunnel overlay is configured, in a step of its
+   own after the gate passed (see below).
 
 Compose always gets `-p ytdigest -f compose.yml` plus the overlays `.env`'s
 `COMPOSE_FILE` lists. A failure before `migrate` puts the checkout back and
-leaves the running containers untouched. A later failure exits non-zero,
-names the stage, and prints the previous tag and the exact rollback command.
-Running the deployed tag again is a no-op that exits 0 and writes one log line.
-One deploy runs at a time (`flock` on `/var/lib/ytdigest-deploy/deploy.lock`).
+leaves the running containers untouched. A failed `migrate` exits non-zero,
+names the stage, and prints the previous tag and the exact rollback command;
+it is not rolled back automatically (nothing was recreated, and the failed
+migration ran in a transaction). Running the deployed tag again is a no-op that
+exits 0 and writes one log line. One deploy runs at a time (`flock` on
+`/var/lib/ytdigest-deploy/deploy.lock`); the lock is held for the whole
+sequence, including a rollback.
 
-`/var/lib/ytdigest-deploy/state.json` (mode 600) holds `tag`, `sha`,
-`deployed_at`, `alembic_head`, `result` and `stage` for the last attempt and
-for the last good deploy; `deploy.log` next to it has one line per event.
+`/var/lib/ytdigest-deploy/state.json` (mode 600, written to a temporary file
+and renamed) holds `tag`, `sha`, `deployed_at`, `alembic_head` (the tag's
+Alembic head), `db_before` (the database revision read before the deploy),
+`result` and `stage` for the last attempt and for the last good deploy;
+`deploy.log` next to it has one line per event. `result` is one of `started`
+(written when the attempt begins), `ok`, `failed_before_up`,
+`failed_rolled_back`, `failed_no_rollback` (no rollback was safe or possible,
+or `cloudflared` failed) and `failed_rollback_failed`. Only `ok` updates the
+last good entry; a rollback leaves it as it was. A `started` that is still
+there on the next run means the script was killed (or the laptop slept or
+restarted) mid-attempt: the next run logs `previous attempt did not finish`
+and never treats that tag as last good. Read the state file
+(`ops/host/deploy.sh --status`) before doing anything by hand.
+
+### Health gate and automatic rollback (#409)
+
+The gate is `up -d --wait --wait-timeout <N>` of the core services (every
+service but `migrate`, `deps` and `cloudflared`), followed by the loopback
+`/api/healthz` check, both inside one deadline of `N` seconds:
+`DEPLOY_HEALTH_TIMEOUT_SEC`, default **300** (the workers have a 60 s start
+period and a cold laptop is slow). It must be a positive integer; anything
+else is refused before the deploy starts, with one line saying why.
+
+If the gate fails after the containers were recreated, the script tries to
+restore the last good tag by itself, once, and exits non-zero either way (the
+deploy failed even if the rollback worked). It restores only when all of this
+holds, each checked in this order:
+
+1. rollback is not switched off for this run: **`--no-rollback`** turns the
+   automatic rollback off for one run (it is on by default);
+2. the state file has a last good deploy (tag, sha, Alembic head) that is not
+   the failed tag itself;
+3. the database revision (`alembic_version`, read from `db` with a 30 s limit)
+   **equals** the last good deploy's `alembic_head`, so the failed deploy
+   applied no migration;
+4. the last good tag's three images (`ytdigest-{backend,whisper,web}:<tag>`)
+   are still on the host.
+
+The restore checks out the last good commit, then runs
+`IMAGE_TAG=<last good> docker compose -p ytdigest <same -f list> up -d --wait
+--no-build --no-deps <core services>` with the same gate and deadline. It
+never runs `migrate`, never builds, never calls `down`, and nothing in the
+path touches `ytdigest_pgdata`, `ytdigest_audio` or `ytdigest_whisper-models`.
+The restore recreates containers, so it **cancels running jobs**: a
+`transcribe` starts over from the beginning and an `analyze` job returns to
+`pending` with its attempt refunded, the same cost as the failed attempt had.
+
+A successful rollback prints one line with, in this order, the failed tag, the
+stage and reason, the restored tag and the seconds it took
+(`ROLLED BACK: failed tag=... stage=... reason="..."; restored tag=...;
+rollback took Ns`).
+
+**Two cases never roll back, on purpose.**
+
+- **The schema changed, or may have.** Migrations are forward-only, so once
+  one was applied the old code may not fit the database. This covers a
+  revision that differs from the last good one and a revision that cannot be
+  read (`db` down or unhealthy, query failed or timed out): unknown is unsafe.
+  Every migration runs in one transaction (a test checks that none opts out),
+  so a failed `migrate` leaves the revision where it was.
+- **Only `cloudflared` is unhealthy.** The tunnel is started after the core
+  gate passed, so a tunnel fault never triggers a code rollback (the old code
+  would not fix it). The new tag stays deployed; the output says
+  `FAILED stage=cloudflared`, names the service, and the exit code is 5.
+
+No rollback is attempted either when there is no last good record (the first
+production deploy, or an unreadable state file) or when a last good image was
+pruned (the message names the image and the command to rebuild it,
+`ops/host/deploy.sh <last good tag>`).
+
+In every no-rollback case the stack is left as it is and the script prints the
+last good tag, the pre-deploy snapshot id, and these manual steps:
+
+1. `ops/host/deploy.sh --status` and `ops/host/deploy.sh --compose ps` to see
+   what is running;
+2. if the database was migrated, restore the snapshot with the #150 procedure
+   (`ops/host/pg-restore-drill.sh --snapshot <id>` checks it first, then
+   `_docs/backup-restore.md`, 6b), and then `ops/host/deploy.sh <last good tag>`;
+3. or fix forward: merge a fix, tag a new release and deploy that tag.
+
+If the rollback itself fails its gate, it is not retried: both failures (the
+original stage and reason, the rollback stage and reason) are printed with the
+same hand-off, and the state is `failed_rollback_failed`. A deploy that changed
+`.env` keys or Compose environment defaults can fail its own rollback; the
+script never edits `.env`.
+
+Exit codes of a deploy: `0` ok; `1` failed, nothing restored; `2` usage; `3`
+failed and rolled back to the last good tag; `4` failed and the rollback
+failed too; `5` core services healthy but `cloudflared` is not.
+
+**Unattended runs.** `deploy.sh --latest` (the timer) never redeploys a tag
+whose recorded result is a failure (`failed_*`): it logs one line
+(`reason=last-attempt-failed`) and exits 0, so a bad tag does not deploy, roll
+back, deploy again every interval. To retry the newest tag after fixing the
+cause, run `deploy.sh --latest --retry-failed`, or deploy the tag by hand with
+`deploy.sh vX.Y.Z`. Nobody is notified of an unattended failure; the signals
+are `journalctl -u ytdigest-deploy.service`, the state file and the exit code
+(a notification is a possible follow-up).
 
 ### Owner: GitHub settings (once)
 
@@ -959,8 +1059,9 @@ newer than the tag's Alembic head, the script refuses unless you pass
 `--allow-schema-behind`, which skips `migrate` and starts the old code on the
 newer schema. Do that only when the newer migration is additive; otherwise
 restore the pre-deploy snapshot the failed deploy printed
-(`_docs/backup-restore.md`, 6b) and then deploy the old tag. Automatic
-rollback is #409.
+(`_docs/backup-restore.md`, 6b) and then deploy the old tag. A deploy that
+fails its health gate without having migrated is rolled back automatically
+("Health gate and automatic rollback").
 
 ### Optional: the deploy timer
 
@@ -969,7 +1070,10 @@ rollback is #409.
 them. The timer runs `deploy.sh --latest` every 15 minutes: it deploys the
 newest `v*` tag that is an ancestor of `origin/release`, does nothing while
 another deploy holds the lock, and does not retry a tag whose last attempt
-failed (deploy that one by hand). To enable **(sudo)**:
+failed (deploy that one by hand, or pass `--retry-failed`). Set
+`DEPLOY_HEALTH_TIMEOUT_SEC` in the unit with `Environment=` to change the
+gate deadline; `TimeoutStartSec=2h` leaves room for a build, a gate and a
+rollback. To enable **(sudo)**:
 
 ```bash
 for u in ytdigest-deploy.service ytdigest-deploy.timer; do

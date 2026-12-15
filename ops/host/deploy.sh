@@ -2,14 +2,23 @@
 # Production release deploy (#380). Runbook: _docs/deploy-host.md,
 # "Production releases".
 #
-#   deploy.sh <tag> [--allow-schema-behind]  deploy, or roll back to, a release tag
-#   deploy.sh --latest                       the newest v* tag on origin/release (timer)
+#   deploy.sh <tag> [--allow-schema-behind] [--no-rollback]
+#                                            deploy, or roll back to, a release tag
+#   deploy.sh --latest [--retry-failed] [--no-rollback]
+#                                            the newest v* tag on origin/release (timer)
 #   deploy.sh --status                       print the state file
 #   deploy.sh --compose <args...>            `docker compose` on prod with the deployed tag
 #
 # Order: preflight, fetch and verify the tag, build all images, a backup when
 # the tag brings a new Alembic revision, `run --rm migrate`, `up -d --wait`,
-# a bounded health check. Compose always gets `-p ytdigest -f compose.yml`
+# a bounded health check (one deadline, DEPLOY_HEALTH_TIMEOUT_SEC, default 300),
+# then `cloudflared` in a step of its own. When the gate fails after the
+# containers were recreated and the database revision still equals the last
+# good deploy's, the last good tag is restored automatically (#409); in every
+# other case the stack is left as it is and the hand-off steps are printed.
+# Exit codes: 0 ok, 1 failed (nothing restored), 2 usage, 3 failed and rolled
+# back, 4 failed and the rollback failed too, 5 only `cloudflared` failed.
+# Compose always gets `-p ytdigest -f compose.yml`
 # (plus the overlays listed in .env's COMPOSE_FILE), never `down`.
 #
 # Everything runs inside main(): `git checkout` rewrites this very file while
@@ -33,11 +42,12 @@ main() {
   local STATE="$STATE_DIR/state.json"
   local LOG="$STATE_DIR/deploy.log"
   local HEALTH_URL="${YTDIGEST_DEPLOY_HEALTH_URL:-http://127.0.0.1:8080/api/healthz}"
-  local HEALTH_TIMEOUT="${YTDIGEST_DEPLOY_HEALTH_TIMEOUT_SEC:-180}"
+  local HEALTH_TIMEOUT="${DEPLOY_HEALTH_TIMEOUT_SEC:-300}"
   local HEALTH_INTERVAL="${YTDIGEST_DEPLOY_HEALTH_INTERVAL_SEC:-3}"
-  local WAIT_TIMEOUT="${YTDIGEST_DEPLOY_WAIT_TIMEOUT_SEC:-600}"
 
-  local MODE="deploy" TAG="" ALLOW_BEHIND=0 LOG_OK=0
+  local MODE="deploy" TAG="" ALLOW_BEHIND=0 LOG_OK=0 NO_ROLLBACK=0 RETRY_FAILED=0
+  local CF_PRESENT=0 DC_TAG="" GATE_STAGE="" GATE_REASON="" DB_BEFORE=""
+  local -a GATE_FLAGS=() GATE_SVCS=()
   local -a COMPOSE_ARGS=() FARGS=()
   local STAGE="preflight" PHASE="pre" PREV_REF="" SHA="" HEAD_REV="" DB_REV=""
   local SKIP_MIGRATE=0 SNAPSHOT="" STARTED=""
@@ -59,7 +69,7 @@ main() {
     exit 1
   }
   usage() {
-    printf 'usage: %s <vX.Y.Z> [--allow-schema-behind] | --latest | --status | --compose <args...>\n' "$0" >&2
+    printf 'usage: %s <vX.Y.Z> [--allow-schema-behind] [--no-rollback] | --latest [--retry-failed] [--no-rollback] | --status | --compose <args...>\n' "$0" >&2
     exit 2
   }
 
@@ -70,7 +80,7 @@ main() {
   }
   load_state() {
     local k
-    for k in tag sha deployed_at alembic_head result stage; do
+    for k in tag sha deployed_at alembic_head db_before result stage; do
       ATTEMPT[$k]="$(state_get last_attempt "$k")"
       GOOD[$k]="$(state_get last_good "$k")"
     done
@@ -78,8 +88,8 @@ main() {
   obj() { # name of an associative array -> one JSON object, or null
     local -n o="$1"
     if [[ -z ${o[tag]:-} ]]; then printf 'null'; return; fi
-    printf '{"tag": "%s", "sha": "%s", "deployed_at": "%s", "alembic_head": "%s", "result": "%s", "stage": "%s"}' \
-      "${o[tag]}" "${o[sha]}" "${o[deployed_at]}" "${o[alembic_head]}" "${o[result]}" "${o[stage]}"
+    printf '{"tag": "%s", "sha": "%s", "deployed_at": "%s", "alembic_head": "%s", "db_before": "%s", "result": "%s", "stage": "%s"}' \
+      "${o[tag]}" "${o[sha]}" "${o[deployed_at]}" "${o[alembic_head]}" "${o[db_before]:-}" "${o[result]}" "${o[stage]}"
   }
   write_state() {
     local tmp="$STATE.tmp"
@@ -93,7 +103,7 @@ main() {
     mv -f -- "$tmp" "$STATE"
   }
   record() { # result stage
-    ATTEMPT=([tag]="$TAG" [sha]="$SHA" [deployed_at]="$STARTED" [alembic_head]="$HEAD_REV" [result]="$1" [stage]="$2")
+    ATTEMPT=([tag]="$TAG" [sha]="$SHA" [deployed_at]="$STARTED" [alembic_head]="$HEAD_REV" [db_before]="$DB_BEFORE" [result]="$1" [stage]="$2")
     if [[ $1 == ok ]]; then
       local k
       for k in "${!ATTEMPT[@]}"; do GOOD[$k]="${ATTEMPT[$k]}"; done
@@ -121,8 +131,10 @@ main() {
       fi
       if [[ -n $SNAPSHOT ]]; then printf '%s: pre-deploy backup snapshot: %s\n' "$PROG" "$SNAPSHOT" >&2; fi
     fi
-    if [[ -n $STARTED ]]; then record failed "$1"; fi
-    log "event=finish tag=$TAG outcome=failed stage=$1"
+    local result=failed_no_rollback
+    case "$1" in preflight | fetch | checkout | config | build | backup | migrate) result=failed_before_up ;; esac
+    if [[ -n $STARTED ]]; then record "$result" "$1"; fi
+    log "event=finish tag=$TAG outcome=$result stage=$1"
     exit 1
   }
   on_err() { fail "$STAGE" "unexpected error at line $1"; }
@@ -170,7 +182,7 @@ main() {
     unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PATH_SEPARATOR COMPOSE_PROFILES \
       COMPOSE_ENV_FILES COMPOSE_PROJECT_DIRECTORY DOCKER_HOST DOCKER_CONTEXT IMAGE_TAG
   }
-  dc() { IMAGE_TAG="$TAG" docker compose -p "$PROJECT" "${FARGS[@]}" "$@"; }
+  dc() { IMAGE_TAG="${DC_TAG:-$TAG}" docker compose -p "$PROJECT" "${FARGS[@]}" "$@"; }
 
   check_dev_containers() {
     local ids line name files mounts envs
@@ -256,11 +268,172 @@ main() {
     fi
   }
 
+  # ---- the post-deploy gate and the automatic rollback (#409) ----------------
+  # Services that make up the code, never `migrate` (one-shot), `deps` (a build
+  # stage) or `cloudflared` (its own step; a tunnel fault is not a code fault).
+  core_services() {
+    local out s
+    out="$(dc config --services)" || return 1
+    GATE_SVCS=()
+    CF_PRESENT=0
+    while IFS= read -r s; do
+      case "$s" in
+        '' | migrate | deps) ;;
+        cloudflared) CF_PRESENT=1 ;;
+        *) GATE_SVCS+=("$s") ;;
+      esac
+    done <<<"$out"
+    ((${#GATE_SVCS[@]} > 0))
+  }
+  # gate: `up -d --wait` then the loopback health check, inside one deadline.
+  # Sets GATE_STAGE and GATE_REASON and returns 1 on failure; never exits.
+  gate() {
+    local deadline now
+    deadline=$(($(date +%s) + HEALTH_TIMEOUT))
+    if ! dc up -d --wait --wait-timeout "$HEALTH_TIMEOUT" --no-build "${GATE_FLAGS[@]}" "${GATE_SVCS[@]}"; then
+      GATE_STAGE="up"
+      GATE_REASON="docker compose up --wait failed or did not finish within ${HEALTH_TIMEOUT}s"
+      return 1
+    fi
+    until curl -fsS --max-time 5 -o /dev/null -- "$HEALTH_URL"; do
+      now="$(date +%s)"
+      if ((now >= deadline)); then
+        GATE_STAGE="health"
+        GATE_REASON="$HEALTH_URL not healthy within ${HEALTH_TIMEOUT}s"
+        return 1
+      fi
+      sleep "$HEALTH_INTERVAL"
+    done
+  }
+  # The database revision right now; fails when it cannot be read in 30 s.
+  current_revision() {
+    local running rev
+    running="$(IMAGE_TAG="$TAG" timeout 30 docker compose -p "$PROJECT" "${FARGS[@]}" ps --status running -q db)" || return 1
+    [[ -n $running ]] || return 1
+    rev="$(IMAGE_TAG="$TAG" timeout 30 docker compose -p "$PROJECT" "${FARGS[@]}" exec -T db \
+      psql -U ytdigest -d ytdigest -tAc "SELECT version_num FROM alembic_version")" || return 1
+    rev="${rev//[[:space:]]/}"
+    [[ -n $rev ]] || return 1
+    printf '%s' "$rev"
+  }
+  # Why the last good tag must not be restored automatically; empty when it may.
+  rollback_blocker() {
+    local prev="${GOOD[tag]:-}" cur img
+    if ((NO_ROLLBACK)); then
+      printf 'automatic rollback is switched off for this run (--no-rollback)'
+    elif [[ -z $prev || -z ${GOOD[sha]:-} || -z ${GOOD[alembic_head]:-} ]]; then
+      printf 'no last-good deploy is recorded (first production deploy, or the state file is unreadable)'
+    elif [[ $prev == "$TAG" ]]; then
+      printf 'the failed tag %s is also the last-good tag; there is no older release to restore' "$TAG"
+    elif ! cur="$(current_revision)"; then
+      printf 'the database revision is unknown (db is down or unhealthy, or the query failed or timed out), so it cannot be shown that no migration was applied'
+    elif [[ $cur != "${GOOD[alembic_head]}" ]]; then
+      printf 'the database is at revision %s, last good was %s: the failed deploy applied a migration, and the old code may not fit the new schema' "$cur" "${GOOD[alembic_head]}"
+    else
+      for img in ytdigest-backend ytdigest-whisper ytdigest-web; do
+        if ! docker image inspect "$img:$prev" >/dev/null 2>&1; then
+          printf 'image %s:%s is not on this host (pruned); rebuild it with: ops/host/deploy.sh %s' "$img" "$prev" "$prev"
+          return 0
+        fi
+      done
+    fi
+  }
+  # What to do by hand; secrets never appear here, names and paths only.
+  print_handoff() {
+    local prev="${GOOD[tag]:-}"
+    if [[ -n $prev ]]; then
+      printf '%s: last-good tag: %s\n' "$PROG" "$prev" >&2
+    else
+      printf '%s: last-good tag: none recorded\n' "$PROG" >&2
+    fi
+    if [[ -n $SNAPSHOT ]]; then
+      printf '%s: pre-deploy backup snapshot: %s\n' "$PROG" "$SNAPSHOT" >&2
+    else
+      printf '%s: pre-deploy backup snapshot: none (this deploy took no backup)\n' "$PROG" >&2
+    fi
+    printf '%s: manual steps:\n' "$PROG" >&2
+    printf '%s:   1. read the state and the containers: ops/host/deploy.sh --status ; ops/host/deploy.sh --compose ps\n' "$PROG" >&2
+    if [[ -n $prev && -n $SNAPSHOT ]]; then
+      printf '%s:   2. if the database was migrated, restore the snapshot (_docs/backup-restore.md, 6b; ops/host/pg-restore-drill.sh --snapshot %s checks it first), then: ops/host/deploy.sh %s\n' "$PROG" "$SNAPSHOT" "$prev" >&2
+    elif [[ -n $prev ]]; then
+      printf '%s:   2. if the database schema is unchanged: ops/host/deploy.sh %s\n' "$PROG" "$prev" >&2
+    else
+      printf '%s:   2. restore from the newest backup if the data is damaged (_docs/backup-restore.md, 6b)\n' "$PROG" >&2
+    fi
+    printf '%s:   3. or fix forward: merge a fix, tag a new release and run ops/host/deploy.sh <new tag>\n' "$PROG" >&2
+    printf '%s:   never remove volumes: the production database lives in the ytdigest_pgdata volume\n' "$PROG" >&2
+  }
+  # The gate failed and nothing may be restored: leave the stack, hand off.
+  handoff() { # reason
+    printf '%s: no automatic rollback: %s\n' "$PROG" "$1" >&2
+    printf '%s: the stack is left as it is, on tag %s\n' "$PROG" "$TAG" >&2
+    print_handoff
+    record failed_no_rollback "$GATE_STAGE"
+    log "event=finish tag=$TAG outcome=failed_no_rollback stage=$GATE_STAGE reason=\"$1\""
+    exit 1
+  }
+  # The gate of the new tag failed after the containers were recreated.
+  post_up_failure() {
+    trap - ERR
+    STAGE="$GATE_STAGE"
+    printf '%s: FAILED stage=%s: %s\n' "$PROG" "$GATE_STAGE" "$GATE_REASON" >&2
+    local why f_stage="$GATE_STAGE" f_reason="$GATE_REASON" prev="${GOOD[tag]:-}"
+    why="$(rollback_blocker)"
+    if [[ -z $why ]]; then
+      g -c advice.detachedHead=false checkout --quiet --detach "${GOOD[sha]}" 2>/dev/null ||
+        why="cannot check out the last-good commit ${GOOD[sha]}"
+    fi
+    [[ -z $why ]] || handoff "$why"
+
+    # One attempt, no loop: the last good tag's images, files and .env, same
+    # project and -f list. No build, no migrate, no volume is touched.
+    local t0=$SECONDS took rb_stage="" rb_reason=""
+    log "event=rollback from=$TAG to=$prev stage=$f_stage"
+    DC_TAG="$prev"
+    GATE_FLAGS=(--no-deps)
+    if ! core_services; then
+      rb_stage="config"
+      rb_reason="docker compose config failed for $prev"
+    elif ! gate; then
+      rb_stage="$GATE_STAGE"
+      rb_reason="$GATE_REASON"
+    fi
+    took=$((SECONDS - t0))
+    if [[ -z $rb_stage ]]; then
+      printf '%s: ROLLED BACK: failed tag=%s stage=%s reason="%s"; restored tag=%s; rollback took %ss\n' \
+        "$PROG" "$TAG" "$f_stage" "$f_reason" "$prev" "$took" >&2
+      printf '%s: the deploy of %s still failed: this exit is non-zero on purpose; running jobs were cancelled by the restart\n' "$PROG" "$TAG" >&2
+      record failed_rolled_back "$f_stage"
+      log "event=finish tag=$TAG outcome=failed_rolled_back stage=$f_stage restored=$prev rollback_seconds=$took"
+      exit 3
+    fi
+    printf '%s: FAILED twice: deploy of %s failed at stage=%s: %s\n' "$PROG" "$TAG" "$f_stage" "$f_reason" >&2
+    printf '%s: FAILED twice: rollback to %s failed at stage=%s: %s (after %ss; one attempt only, no retry)\n' \
+      "$PROG" "$prev" "$rb_stage" "$rb_reason" "$took" >&2
+    printf '%s: the stack may be partly on %s and partly on %s\n' "$PROG" "$TAG" "$prev" >&2
+    print_handoff
+    record failed_rollback_failed "$f_stage/rollback-$rb_stage"
+    log "event=finish tag=$TAG outcome=failed_rollback_failed stage=$f_stage rollback_stage=$rb_stage"
+    exit 4
+  }
+  # The core stack is healthy but the tunnel is not: the new tag stays.
+  tunnel_failed() {
+    trap - ERR
+    STAGE="cloudflared"
+    printf '%s: FAILED stage=cloudflared: service cloudflared did not become healthy; tag %s stays deployed (the previous code would not fix a tunnel fault)\n' "$PROG" "$TAG" >&2
+    printf '%s: look at: ops/host/deploy.sh --compose logs --tail 100 cloudflared ; then retry: ops/host/deploy.sh %s\n' "$PROG" "$TAG" >&2
+    record failed_no_rollback cloudflared
+    log "event=finish tag=$TAG outcome=failed_no_rollback stage=cloudflared"
+    exit 5
+  }
+
   # ---- arguments --------------------------------------------------------------
   (($#)) || usage
   while (($#)); do
     case "$1" in
       --allow-schema-behind) ALLOW_BEHIND=1 ;;
+      --no-rollback) NO_ROLLBACK=1 ;;
+      --retry-failed) RETRY_FAILED=1 ;;
       --latest) MODE="latest" ;;
       --status) MODE="status" ;;
       --compose) MODE="compose"; shift; COMPOSE_ARGS=("$@"); break ;;
@@ -279,6 +452,7 @@ main() {
   elif [[ -n $TAG ]]; then
     usage
   fi
+  if ((RETRY_FAILED)) && [[ $MODE != latest ]]; then refuse "--retry-failed only applies to --latest"; fi
 
   if [[ $MODE == status ]]; then
     if [[ -f $STATE ]]; then cat -- "$STATE"; else printf 'no deploy recorded in %s\n' "$STATE"; fi
@@ -301,6 +475,9 @@ main() {
     return
   fi
 
+  [[ $HEALTH_TIMEOUT =~ ^[1-9][0-9]*$ ]] ||
+    refuse "DEPLOY_HEALTH_TIMEOUT_SEC must be a positive integer number of seconds (got '$HEALTH_TIMEOUT')"
+
   # One deploy at a time. A timer firing during a running deploy does nothing.
   exec 9>>"$STATE_DIR/deploy.lock"
   if ! flock -n 9; then
@@ -311,6 +488,10 @@ main() {
     refuse "another deploy is running (lock $STATE_DIR/deploy.lock)"
   fi
 
+  if [[ ${ATTEMPT[result]:-} == started ]]; then
+    log "event=unfinished tag=${ATTEMPT[tag]:-} detail=\"previous attempt did not finish (the script was killed, or the host slept or restarted); that tag is not treated as last-good\""
+  fi
+
   if [[ $MODE == latest ]]; then
     fetch_release
     TAG="$(newest_release_tag)"
@@ -318,8 +499,8 @@ main() {
       log "event=skip reason=no-release-tag"
       return 0
     fi
-    if [[ ${ATTEMPT[tag]:-} == "$TAG" && ${ATTEMPT[result]:-} != ok ]]; then
-      log "event=skip tag=$TAG reason=last-attempt-failed detail=\"run ops/host/deploy.sh $TAG by hand\""
+    if ((RETRY_FAILED == 0)) && [[ ${ATTEMPT[tag]:-} == "$TAG" && ${ATTEMPT[result]:-} == failed* ]]; then
+      log "event=skip tag=$TAG reason=last-attempt-failed result=${ATTEMPT[result]} detail=\"run ops/host/deploy.sh $TAG by hand, or deploy.sh --latest --retry-failed\""
       return 0
     fi
   fi
@@ -334,7 +515,7 @@ main() {
   # ---- preflight ----------------------------------------------------------
   STAGE="preflight"
   local tool
-  for tool in git docker curl flock; do
+  for tool in git docker curl flock timeout; do
     command -v "$tool" >/dev/null 2>&1 || refuse "$tool is not installed"
   done
   [[ -z "$(g status --porcelain)" ]] || refuse "the checkout $REPO has uncommitted or untracked changes"
@@ -371,9 +552,13 @@ main() {
   # ---- from here on an attempt is recorded ----------------------------------
   STARTED="$(now_iso)"
   trap 'on_err $LINENO' ERR
-  record running build
+  DB_BEFORE="$DB_REV"
+  record started build
   PREV_REF="$(g symbolic-ref --quiet --short HEAD || g rev-parse HEAD)"
   g -c advice.detachedHead=false checkout --quiet --detach "$SHA" || fail checkout "cannot check out $TAG"
+
+  STAGE="config"
+  core_services || fail config "docker compose config lists no services"
 
   STAGE="build"
   log "event=stage stage=build tag=$TAG"
@@ -399,28 +584,18 @@ main() {
   fi
 
   STAGE="up"
-  log "event=stage stage=up"
-  if ((SKIP_MIGRATE == 1)); then
-    local -a services=()
-    local s
-    while IFS= read -r s; do
-      [[ -n $s && $s != migrate && $s != deps ]] && services+=("$s")
-    done < <(dc config --services)
-    dc up -d --wait --wait-timeout "$WAIT_TIMEOUT" --no-build --no-deps "${services[@]}" ||
-      fail up "docker compose up --wait failed"
-  else
-    dc up -d --wait --wait-timeout "$WAIT_TIMEOUT" --no-build || fail up "docker compose up --wait failed"
-  fi
+  log "event=stage stage=up timeout=${HEALTH_TIMEOUT}s"
+  GATE_FLAGS=()
+  if ((SKIP_MIGRATE == 1)); then GATE_FLAGS=(--no-deps); fi
+  if ! gate; then post_up_failure; fi
 
-  STAGE="health"
-  local deadline
-  deadline=$(($(date +%s) + HEALTH_TIMEOUT))
-  until curl -fsS --max-time 5 -o /dev/null -- "$HEALTH_URL"; do
-    if (($(date +%s) >= deadline)); then
-      fail health "$HEALTH_URL not healthy within ${HEALTH_TIMEOUT}s"
-    fi
-    sleep "$HEALTH_INTERVAL"
-  done
+  # The tunnel is its own step: core services are healthy on the new tag, so
+  # a fault here is not one the previous code could fix.
+  if ((CF_PRESENT)); then
+    STAGE="cloudflared"
+    log "event=stage stage=cloudflared"
+    dc up -d --wait --wait-timeout "$HEALTH_TIMEOUT" --no-build --no-deps cloudflared || tunnel_failed
+  fi
 
   trap - ERR
   record ok done
