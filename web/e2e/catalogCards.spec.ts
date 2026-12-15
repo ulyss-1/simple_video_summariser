@@ -317,3 +317,44 @@ test("Channel catalog: at 640 px the table's own minimum width is at most 38rem"
     )
     .toBeLessThanOrEqual(38);
 });
+
+for (const width of [640, 768]) {
+  test(`Channel catalog: no word of Published or Status is split at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await stubCatalog(page);
+    await page.goto(`/channels/${UC}/catalog`);
+    const table = page
+      .getByRole("region", { name: "Channel uploads" })
+      .getByRole("table");
+    await expect(table).toHaveCount(1);
+    // A word is split when its own client rects span more than one line box.
+    await expect
+      .poll(() =>
+        table.evaluate((t) => {
+          const cells = Array.from(
+            t.querySelectorAll("tbody td:nth-child(4), tbody td:last-child"),
+          );
+          const split: string[] = [];
+          for (const cell of cells) {
+            const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+              const text = n.textContent ?? "";
+              for (const m of text.matchAll(/\S+/g)) {
+                const r = document.createRange();
+                r.setStart(n, m.index);
+                r.setEnd(n, m.index + m[0].length);
+                const lines = new Set(
+                  Array.from(r.getClientRects()).map((c) => Math.round(c.top)),
+                );
+                if (lines.size > 1) split.push(m[0]);
+              }
+            }
+          }
+          return split;
+        }),
+      )
+      .toEqual([]);
+  });
+}

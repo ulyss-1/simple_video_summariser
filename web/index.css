@@ -723,6 +723,16 @@ form:not(.filters) > .input + .btn {
   min-width: 38rem;
 }
 
+/* Status wraps between words only and a date stays whole; a long Title and Description still may break anywhere. */
+.catalog-table td:nth-child(4),
+.catalog-table td:last-child {
+  overflow-wrap: normal;
+}
+
+.catalog-table td:nth-child(4) {
+  white-space: nowrap;
+}
+
 /* ---- Transcript (#130) ----
  * Built from .page, .card, .alert, .btn, .pagination and .muted; only what
  * those do not cover lives here. Timestamps keep the shared .timestamp rule. */
