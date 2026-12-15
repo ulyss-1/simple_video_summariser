@@ -160,7 +160,10 @@ In print (`@media print`), links take the text colour and lose their underline.
   the title link as the heading line, then a `<dl>` Description, Published, Status for the catalog and Status alone for the
   playlist), in the same labelled regions "Channel uploads" and "Playlist videos", which lose `tabIndex` in cards and gain
   `role="region"`, the label and `tabIndex={0}` on the wide table's wrapper (they had none, so a keyboard could not scroll
-  them). The other wide table (Ops channels needing attention) can still break words on a phone (#466, items 6 and 7 open).
+  them). Ops channels needing attention (#466 item 6) is the last of them: below 640 px one card per channel (the title, or the channel ID,
+  as the heading line, then a `<dl>` Conditions, Detected and, for a feed gap, Guidance), in the region "Channels needing attention table",
+  which has `tabIndex={0}` on the table and none on the cards. Words wrap between words; only the `POST /api/channels/{id}/backfill`
+  line may break anywhere, and a timestamp stays on one line.
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
 
@@ -193,6 +196,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `Library`, `SortButton`, `ChannelCell`, `StatusBadge`, `TranscriptCell` | `Library.tsx` | The videos region: the table from 640 px up (`NARROW_LAYOUT_QUERY`), below it one `<li class="library__card">` per video and a "Sort" group of the same four `SortButton`s the table headers hold (`SortHeader` is `<th aria-sort>` around one). Selection and the delete confirmation live in `Library`, above the switch (#466) |
 | `CatalogCard`, `CatalogCards` | `components/CatalogCard.tsx` | One catalog or playlist row as `<li class="catalog__card catalog-row--*">` (select box in a 44 x 44 px label, title link, then a `<dl>`) and the labelled region around the `<ul>`; used by `ChannelCatalog.tsx` (`CatalogRows`) and `ImportPlaylist.tsx` (`EntryRows`) below 640 px (`NARROW_LAYOUT_QUERY`, #466). The expanded descriptions and the selection live above the switch |
 | `DepthList` | `Ops.tsx` | The queue-depth region: a table from 640 px up (`NARROW_LAYOUT_QUERY`), one `<li>` card per kind below it (kind as heading, a `<dl>` with every state, `dead` last), reusing the `.ops__job` / `.ops__facts` rules; the Ops jobs list keeps its own 1152 px switch (#466) |
+| `ChannelsList`, `ChannelRow`, `ChannelCard` | `Ops.tsx` | The "Channels needing attention table" region: a table from 640 px up (`NARROW_LAYOUT_QUERY`), one `<li class="ops__job ops__attention">` per channel below it (title or channel ID as heading, a `<dl>` Conditions, Detected, Guidance when there is a feed gap), sharing the cell content (`ChannelConditions`, `ChannelDetected`, `ChannelGuidance`) with the table row (#466) |
 | `DeletedList`, `DeletedItem` | `RecentlyDeleted.tsx` | The deleted-videos region. `DeletedList` holds per-row state (confirming, done, conflict, busy, error) and picks the layout with `NARROW_LAYOUT_QUERY`; `DeletedItem` is a `<tr>` (640 px and up) or an `<li>` card (below), the restore confirmation in the same place in both (#466) |
 | `JobProgress` | `components/JobProgress.tsx` | Ops "Progress" column and the video page (#245). Transcribe jobs only: running shows `NN%`, a native `<progress>`, "Elapsed …" and "about N min left" (plus "(rough)" when the estimate rests on the default RTF); pending shows "estimated about N min"; every other kind and state renders nothing. If `updated_at` is 90 s old or more while running, the ETA is replaced by `<strong role="status">no update for N min</strong>` (bold text: no warning colour exists until #124) |
 | `Segments` | `Transcript.tsx` | Numbered `<ol start>` of segments with pagination |

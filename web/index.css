@@ -1309,6 +1309,27 @@ mark {
   overflow-wrap: anywhere;
 }
 
+/* Channels needing attention cards (#466 item 6): words wrap between words; only the
+ * long POST line may break anywhere, so it never leaves the card. */
+.ops__attention dd p {
+  margin: 0;
+}
+
+.ops__attention dd p + p,
+.ops__attention dd p + code {
+  margin-top: var(--space-xs);
+}
+
+/* A timestamp stays on one line: "2026-10-02" would otherwise break at its hyphens. */
+.ops__attention dd time {
+  white-space: nowrap;
+}
+
+.ops__attention dd code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
 /* Recently deleted cards (#466): a long or unbroken title wraps inside the card
  * instead of widening it; the heading line is the title and its YouTube link. */
 .deleted__head {

@@ -135,21 +135,7 @@ export function Ops() {
           </p>
         )}
         {channels.data !== undefined && channels.data.items.length === 0 && <p className="muted">No channels need attention</p>}
-        {channels.data !== undefined && channels.data.items.length > 0 && (
-          <div role="region" aria-label="Channels needing attention table" tabIndex={0}>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Channel</th>
-                  <th scope="col">Conditions</th>
-                  <th scope="col">Detected</th>
-                  <th scope="col">Guidance</th>
-                </tr>
-              </thead>
-              <tbody>{channels.data.items.map((channel) => <ChannelRow key={channel.channel_id} channel={channel} />)}</tbody>
-            </table>
-          </div>
-        )}
+        {channels.data !== undefined && channels.data.items.length > 0 && <ChannelsList items={channels.data.items} />}
       </section>
 
       <section className="ops__section" aria-labelledby={jobsId}>
@@ -272,29 +258,115 @@ const GAP_COPY = {
   listing_window_exhausted: 'Feed gap may continue beyond the reconciliation window',
 } as const
 
-function ChannelRow({ channel }: { channel: OpsChannelOut }) {
+/** Channels needing attention: a table from 640 px up (NARROW_LAYOUT_QUERY, #466), one card per channel below (or when matchMedia is missing: the table). */
+function ChannelsList({ items }: { items: OpsChannelOut[] }) {
+  const wide = useMediaQuery(NARROW_LAYOUT_QUERY, true)
+  if (!wide) {
+    return (
+      <div className="card card--flush" role="region" aria-label="Channels needing attention table">
+        <ul className="ops__cards">
+          {items.map((channel) => (
+            <ChannelCard key={channel.channel_id} channel={channel} />
+          ))}
+        </ul>
+      </div>
+    )
+  }
+  return (
+    <div role="region" aria-label="Channels needing attention table" tabIndex={0}>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Channel</th>
+            <th scope="col">Conditions</th>
+            <th scope="col">Detected</th>
+            <th scope="col">Guidance</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((channel) => (
+            <ChannelRow key={channel.channel_id} channel={channel} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function ChannelConditions({ channel }: { channel: OpsChannelOut }) {
   const gap = channel.feed_gap_reason
+  return (
+    <>
+      {channel.poll_failing_since !== null && <p>RSS polling failure ({channel.poll_failures})</p>}
+      {gap !== null && <p>{GAP_COPY[gap]}</p>}
+    </>
+  )
+}
+
+function ChannelDetected({ channel }: { channel: OpsChannelOut }) {
+  return (
+    <>
+      {channel.poll_failing_since !== null && <time dateTime={channel.poll_failing_since}>{formatUtc(channel.poll_failing_since)}</time>}
+      {channel.poll_failing_since !== null && channel.feed_gap_detected_at !== null && ' · '}
+      {channel.feed_gap_detected_at !== null && <time dateTime={channel.feed_gap_detected_at}>{formatUtc(channel.feed_gap_detected_at)}</time>}
+    </>
+  )
+}
+
+function ChannelGuidance({ channel }: { channel: OpsChannelOut }) {
+  if (channel.feed_gap_reason === null) return null
+  return (
+    <>
+      <p>Run a channel backfill to recover older uploads</p>
+      <code>POST /api/channels/{channel.channel_id}/backfill</code>
+    </>
+  )
+}
+
+function ChannelRow({ channel }: { channel: OpsChannelOut }) {
   return (
     <tr>
       <th scope="row">{channel.title ?? channel.channel_id}</th>
       <td>
-        {channel.poll_failing_since !== null && <p>RSS polling failure ({channel.poll_failures})</p>}
-        {gap !== null && <p>{GAP_COPY[gap]}</p>}
+        <ChannelConditions channel={channel} />
       </td>
       <td>
-        {channel.poll_failing_since !== null && <time dateTime={channel.poll_failing_since}>{formatUtc(channel.poll_failing_since)}</time>}
-        {channel.poll_failing_since !== null && channel.feed_gap_detected_at !== null && ' · '}
-        {channel.feed_gap_detected_at !== null && <time dateTime={channel.feed_gap_detected_at}>{formatUtc(channel.feed_gap_detected_at)}</time>}
+        <ChannelDetected channel={channel} />
       </td>
       <td>
-        {gap !== null && (
-          <>
-            <p>Run a channel backfill to recover older uploads</p>
-            <code>POST /api/channels/{channel.channel_id}/backfill</code>
-          </>
-        )}
+        <ChannelGuidance channel={channel} />
       </td>
     </tr>
+  )
+}
+
+function ChannelCard({ channel }: { channel: OpsChannelOut }) {
+  return (
+    <li className="ops__job ops__attention">
+      <p className="ops__job-head ops__depth-kind">{channel.title ?? channel.channel_id}</p>
+      <dl className="ops__facts">
+        <div className="ops__fact">
+          <dt>Conditions</dt>
+          <dd>
+            <ChannelConditions channel={channel} />
+          </dd>
+        </div>
+        <div className="ops__fact">
+          <dt>Detected</dt>
+          <dd>
+            <ChannelDetected channel={channel} />
+          </dd>
+        </div>
+        {channel.feed_gap_reason !== null && (
+          <div className="ops__fact">
+            <dt>Guidance</dt>
+            <dd>
+              <ChannelGuidance channel={channel} />
+            </dd>
+          </div>
+        )}
+      </dl>
+    </li>
   )
 }
 
