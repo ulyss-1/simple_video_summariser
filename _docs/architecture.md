@@ -1602,6 +1602,7 @@ web/src/
   Compare (#466 item 3) uses the same switch: below 640 px each of its tables (run details, TL;DR, speakers, topics, claims, quotes) is stacked blocks, per row A's cell over B's under the wide headers' text, in the same labelled regions; from 640 px up the tables are unchanged.
   The Library (#466 item 4) uses it too: one card per video below 640 px (select box and title, then Channel, Published, Status, Transcript), the table from 640 px up; the sort buttons of the headers become a "Sort" group above the cards, the region "Videos" has no `tabIndex` in cards.
   The channel catalog and the playlist import (#466 item 5) use it as well: one card per upload or entry below 640 px (select box and title, then Description, Published, Status; Status alone for a playlist), the table from 640 px up; their regions "Channel uploads" and "Playlist videos" carry `role="region"`, the label and `tabIndex={0}` on the table and no `tabIndex` in cards.
+  Ops channels needing attention (#466 item 6) uses it too: one card per channel below 640 px (title or channel ID, then Conditions, Detected and, for a feed gap, Guidance), the table from 640 px up; the region "Channels needing attention table" has `tabIndex={0}` on the table and none in cards.
 - **Video page cancel (#300).** With `active_job` set and no `cancel_requested_at`,
   the page offers `Cancel processing` (inline confirmation, `POST /videos/{id}/cancel`,
   hook `useCancelProcessing`), then invalidates `['video', id]`. While
