@@ -1002,7 +1002,7 @@ mark {
  * longest unbreakable word (headers, Kind, the State badge and the error class stay
  * on one line, so "State" never breaks mid-word), and Last error, the flexible column,
  * gives way: it contributes no intrinsic width, keeps a floor, and clips its text.
- * Actions sits left of it and stays inside the region at any font width. */
+ * Actions sits left of it and stays inside the region with a font up to about 20% wider than the default. */
 .ops__jobs {
   min-width: 0;
 }

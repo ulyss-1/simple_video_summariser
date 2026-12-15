@@ -712,8 +712,9 @@ Not design decisions, just drift to fix or settle when styling lands:
   `.ops__confirm`, `pre` rules that repeat the table's nowrap buttons and wrapping confirmation.
   From 1152 px up the table is used. It has no min-width and no sideways scroll of its own to
   rely on: Actions stays fully inside the region, at least 16 px from its right edge, with no
-  scrolling, at 1152 px and wider, whatever the font (checked with a font about 30% wider than
-  the default). Last error, the last column, is the flexible one: it adds no intrinsic width
+  scrolling, at 1152 px and wider, with a font up to about 20% wider than the default (e2e checks
+  DejaVu Sans plus 0.06em letter-spacing); beyond that, only a still-wider font pushes Actions out,
+  and it is then reachable by scrolling the region. Last error, the last column, is the flexible one: it adds no intrinsic width
   (`contain: inline-size`), keeps a 4.5rem floor, and its collapsed text is clipped to four lines
   (Show full error opens all of it). If the other columns ever outgrow the region, only Last
   error, right of Actions, goes past the edge and scrolls. The other columns are only as wide as
