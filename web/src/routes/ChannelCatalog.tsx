@@ -412,7 +412,14 @@ function ChannelSection({ channelId, detail }: { channelId: string; detail: Chan
     <section className="card" aria-labelledby={headingId}>
       <h2 id={headingId}>Channel</h2>
       <p>
-        <strong>{title}</strong> ·{' '}
+        <strong>{title}</strong>
+        {detail.handle !== null && (
+          <>
+            {' '}
+            <span className="muted channel-handle">{detail.handle}</span>
+          </>
+        )}{' '}
+        ·{' '}
         {detail.active ? `Following since ${publishedDate(detail.monitor_from) ?? 'an unknown date'}` : 'Not followed'}{' '}
         · {count} video{count === 1 ? '' : 's'} in the Library
       </p>

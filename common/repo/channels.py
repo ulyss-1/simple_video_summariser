@@ -191,6 +191,7 @@ class ChannelDetail:
     monitor_from: datetime
     added_at: datetime
     video_count: int
+    handle: str | None  # stored as YouTube returned it, with the @ (#468, #476)
 
 
 def get_channel(conn: psycopg.Connection[Any], channel_id: str) -> ChannelDetail | None:
@@ -198,7 +199,8 @@ def get_channel(conn: psycopg.Connection[Any], channel_id: str) -> ChannelDetail
     row = conn.execute(
         """
         SELECT c.channel_id, {display}, c.title, c.custom_title, c.active, c.monitor_from,
-               c.added_at, (SELECT count(*) FROM videos v WHERE v.channel_id = c.channel_id)
+               c.added_at, (SELECT count(*) FROM videos v WHERE v.channel_id = c.channel_id),
+               c.handle
         FROM channels c WHERE c.channel_id = %s
         """.format(display=display_name_sql("c")),
         (channel_id,),
@@ -209,7 +211,9 @@ def get_channel(conn: psycopg.Connection[Any], channel_id: str) -> ChannelDetail
 
 
 def _channel_detail(row: tuple[Any, ...]) -> ChannelDetail:
-    return ChannelDetail(row[0], row[1], row[2], row[3], row[4], row[5], row[6], int(row[7]))
+    return ChannelDetail(
+        row[0], row[1], row[2], row[3], row[4], row[5], row[6], int(row[7]), row[8]
+    )
 
 
 def rename_channel(
@@ -227,7 +231,8 @@ def rename_channel(
         """
         UPDATE channels c SET custom_title = %(name)s WHERE c.channel_id = %(id)s
         RETURNING c.channel_id, {display}, c.title, c.custom_title, c.active, c.monitor_from,
-                  c.added_at, (SELECT count(*) FROM videos v WHERE v.channel_id = c.channel_id)
+                  c.added_at, (SELECT count(*) FROM videos v WHERE v.channel_id = c.channel_id),
+                  c.handle
         """.format(display=display_name_sql("c")),
         {"name": custom_title, "id": channel_id},
     ).fetchone()
@@ -270,9 +275,9 @@ def list_channels(conn: psycopg.Connection[Any], *, offset: int, limit: int) -> 
                 WHERE v.channel_id = c.channel_id
                   AND EXISTS (SELECT 1 FROM analyses a WHERE a.video_id = v.video_id)),
                c.youtube_video_count, c.youtube_checked_at, c.has_logo,
-               c.title, c.custom_title
+               c.title, c.custom_title, c.handle
         FROM (
-            SELECT channel_id, {display_name_sql()} AS display, title, custom_title, active, added_at,
+            SELECT channel_id, {display_name_sql()} AS display, title, custom_title, handle, active, added_at,
                    youtube_video_count, youtube_checked_at, logo_image IS NOT NULL AS has_logo
             FROM channels
             ORDER BY display ASC NULLS LAST, channel_id ASC
@@ -298,6 +303,7 @@ def list_channels(conn: psycopg.Connection[Any], *, offset: int, limit: int) -> 
                 has_logo=bool(r[8]),
                 youtube_title=r[9],
                 custom_title=r[10],
+                handle=r[11],
             )
             for r in rows
         ),

@@ -14,6 +14,7 @@ const channels = Array.from({ length: 30 }, (_, i) => ({
   has_logo: false,
   youtube_video_count: null,
   youtube_checked_at: null,
+  handle: null,
 }));
 
 const video = (

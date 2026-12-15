@@ -28,6 +28,7 @@ function item(over: Partial<ChannelItem> = {}): ChannelItem {
     has_logo: false,
     youtube_video_count: 40,
     youtube_checked_at: "2026-09-02T10:00:00Z",
+    handle: null,
     ...over,
   };
 }
@@ -81,7 +82,7 @@ describe("youtubeLine", () => {
     expect(youtubeLine(item({ youtube_video_count: null }))).toBe(
       "not checked yet",
     );
-    expect(youtubeLine(item({ youtube_checked_at: null }))).toBe(
+    expect(youtubeLine(item({ youtube_checked_at: null, handle: null }))).toBe(
       "not checked yet",
     );
     expect(youtubeLine(item({ youtube_checked_at: "x" }))).toBe(
@@ -247,6 +248,21 @@ describe("viewChannels", () => {
     decoded_count: 3,
   });
   const rows = [a, b, c];
+
+  it("matches the handle, with or without the @, in any case", () => {
+    const h = item({ channel_id: "h", title: "Science", handle: "@Veritasium" });
+    const none = item({ channel_id: "n", title: "Science", handle: null });
+    for (const q of ["veritas", "@veritas", "VERITASIUM"])
+      expect(ids(viewChannels([h, none], state({ q })))).toEqual(["h"]);
+  });
+
+  it("matches a handle-only query through the new branch and counts it", () => {
+    const h = item({ channel_id: "h", title: "Science", handle: "@zzzquux" });
+    expect(h.title!.toLowerCase().includes("zzzquux")).toBe(false);
+    expect(h.channel_id.toLowerCase().includes("zzzquux")).toBe(false);
+    expect(viewChannels([h], state({ q: "zzzquux" }))).toHaveLength(1);
+    expect(viewChannels([h], state({ q: "zzzquux", followed: "no" }))).toHaveLength(0);
+  });
 
   it("keeps today's order without a sort", () => {
     expect(viewChannels(rows, state())).toEqual(orderChannels(rows));

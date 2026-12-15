@@ -182,6 +182,7 @@ class ChannelItem(BaseModel):
     youtube_video_count: int | None
     youtube_checked_at: UtcDatetime | None
     has_logo: bool
+    handle: str | None  # the @handle as YouTube returned it, null until known (#476)
 
 
 class ChannelDetailOut(BaseModel):
@@ -193,6 +194,7 @@ class ChannelDetailOut(BaseModel):
     monitor_from: UtcDatetime
     added_at: UtcDatetime
     video_count: int
+    handle: str | None
 
 
 class ChannelList(BaseModel):
@@ -247,6 +249,7 @@ def channel_detail_out(channel: ChannelDetail) -> ChannelDetailOut:
         monitor_from=channel.monitor_from,
         added_at=channel.added_at,
         video_count=channel.video_count,
+        handle=channel.handle,
     )
 
 
@@ -265,6 +268,7 @@ def channel_list(page: ChannelPage, *, offset: int, limit: int) -> ChannelList:
                 youtube_video_count=c.youtube_video_count,
                 youtube_checked_at=c.youtube_checked_at,
                 has_logo=c.has_logo,
+                handle=c.handle,
             )
             for c in page.items
         ],

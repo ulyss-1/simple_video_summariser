@@ -51,7 +51,9 @@ class Recorder:
             raise self.error
         if not self.exists:
             return None
-        return ChannelDetail(channel_id, name or "Foo", "Foo", name, True, NOW, NOW, 2)
+        return ChannelDetail(
+            channel_id, name or "Foo", "Foo", name, True, NOW, NOW, 2, "@Foo"
+        )
 
 
 @pytest.fixture
@@ -89,8 +91,9 @@ def test_a_name_is_stored_and_the_detail_object_comes_back(
     )
     assert set(body) == {
         "channel_id", "title", "youtube_title", "custom_title", "active", "monitor_from",
-        "added_at", "video_count",
+        "added_at", "video_count", "handle",
     }  # fmt: skip
+    assert body["handle"] == "@Foo"
     assert recorder.calls == [(CHANNEL, "My Name")]
 
 

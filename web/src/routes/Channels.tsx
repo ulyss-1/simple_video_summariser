@@ -370,6 +370,7 @@ function ChannelRow({
             </>
           )}
         </div>
+        {item.handle !== null && <p className="muted">{item.handle}</p>}
         {item.custom_title !== null && item.youtube_title !== null && (
           <p className="muted">{`YouTube title: ${item.youtube_title}`}</p>
         )}

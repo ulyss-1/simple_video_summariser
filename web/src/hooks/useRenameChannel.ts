@@ -44,7 +44,8 @@ function isRenamedChannel(v: unknown): v is RenamedChannel {
     typeof o.channel_id === "string" &&
     nullableString(o.title) &&
     nullableString(o.youtube_title) &&
-    nullableString(o.custom_title)
+    nullableString(o.custom_title) &&
+    nullableString(o.handle)
   );
 }
 

@@ -31,6 +31,7 @@ const item = (id: string, title: string) => ({
   has_logo: false,
   youtube_video_count: null,
   youtube_checked_at: null,
+  handle: null,
 });
 
 interface Stub {
