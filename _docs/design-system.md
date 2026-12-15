@@ -139,14 +139,17 @@ In print (`@media print`), links take the text colour and lose their underline.
   grid, flex or gap anywhere in the SPA.
 - **Layout:** normal document flow. The only sized element is the player
   (100% wide, 16:9). There is no max width, so lines run the full window width.
-- **Responsive:** no CSS width media queries. Ops jobs is the one table with a
-  narrow layout (#462, #465): below 1152 px it is a list of cards, chosen in JavaScript by
+- **Responsive:** no CSS width media queries. Ops jobs and Recently deleted are the
+  tables with a narrow layout. Recently deleted (#466) is a list of cards below 640 px, chosen by
+  `useMediaQuery(NARROW_LAYOUT_QUERY, true)` with `NARROW_LAYOUT_QUERY = '(min-width: 640px)'` exported
+  from `lib/useMediaQuery.ts`, the one place that literal is written (a source-scan test pins it; the
+  other tables of #466 import it as they get their cards). Ops jobs (#462, #465): below 1152 px it is a list of cards, chosen in JavaScript by
   `useMediaQuery(WIDE_QUERY, true)` with `WIDE_QUERY = '(min-width: 1152px)'` exported from
   `lib/ops.ts` (`lib/useMediaQuery.ts`, `window.matchMedia` through `useSyncExternalStore`;
   without `matchMedia` it returns the table, as in jsdom). 1152 px is `--content-width`
   (72rem), the width where the page column stops growing; the query string is the single
   literal, there is no CSS media query. Compare and the other wide tables still scroll inside
-  their region and can overflow a phone (#466).
+  their region and can overflow a phone (#466, items 2 to 7 still open).
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
 
@@ -175,6 +178,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `SearchForm`, `ResultItem`, `TimestampLink` | `Search.tsx` | `TimestampLink` is a `<Link aria-label="Open at M:SS"><time>`, the link form of a timestamp for pages with no player (#129 will take it over) |
 | `Picker`, `Notices`, `SideBySide`, `Aligned`, `Details` | `Compare.tsx` | Two-column comparison tables |
 | `Filters`, `JobsList`, `JobItem` | `Ops.tsx` | Filter selects; the jobs region. `JobsList` holds per-job state (confirmations, expanded error, request in flight) and picks the layout; `JobItem` is a `<tr>` (1152 px and up) or an `<li>` card (below), with the inline retry / cancel confirmations and the error disclosure in the same place in both (#462) |
+| `DeletedList`, `DeletedItem` | `RecentlyDeleted.tsx` | The deleted-videos region. `DeletedList` holds per-row state (confirming, done, conflict, busy, error) and picks the layout with `NARROW_LAYOUT_QUERY`; `DeletedItem` is a `<tr>` (640 px and up) or an `<li>` card (below), the restore confirmation in the same place in both (#466) |
 | `JobProgress` | `components/JobProgress.tsx` | Ops "Progress" column and the video page (#245). Transcribe jobs only: running shows `NN%`, a native `<progress>`, "Elapsed …" and "about N min left" (plus "(rough)" when the estimate rests on the default RTF); pending shows "estimated about N min"; every other kind and state renders nothing. If `updated_at` is 90 s old or more while running, the ETA is replaced by `<strong role="status">no update for N min</strong>` (bold text: no warning colour exists until #124) |
 | `Segments` | `Transcript.tsx` | Numbered `<ol start>` of segments with pagination |
 
@@ -614,6 +618,16 @@ ID, else `Unknown channel`), `Deleted` (`YYYY-MM-DD HH:MM UTC` in `<time
 dateTime>`) and `Action`. Loading, empty (`No deleted videos`), error and
 pagination (50 per page, page in the URL) are 7.5 and 7.6; the page size is a
 prop so tests use 2.
+
+Below 640 px (#466) the table is a list of cards (`.deleted__card`, sharing its
+rules with `.ops__job` by selector) in the same `role="region"`
+`aria-label="Deleted videos"`, without `tabIndex` (nothing scrolls): the title with its
+`Open on YouTube` link is the heading line, then a `<dl>` with `Channel`, `Deleted` and `Action`
+(the `Restore` button, or the result text and `Open video`, or the busy text; the
+`aria-live="polite"` wrapper moves with it). The confirmation opens inside the card. What the
+owner has open (`confirming`, `done`, `conflict`, busy, error) lives in `DeletedList`, above
+the switch, so crossing 640 px keeps an open confirmation with focus in it. From 640 px up (and
+without `matchMedia`) the table is as described above.
 
 `Restore` (`aria-label="Restore {title}"`) follows 7.7: `Restore {title}? It is
 processed again from the start, which can take a while.` with `Confirm restore`

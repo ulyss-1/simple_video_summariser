@@ -1138,25 +1138,31 @@ mark {
   margin: var(--space-sm) 0;
 }
 
-/* Jobs below 1152 px (#462, #465): one card per job instead of a ten-column table. The
- * breakpoint is the JS one (useMediaQuery in Ops.tsx); the card list is rendered
+/* Cards instead of tables. Jobs below 1152 px (#462, #465): one card per job instead
+ * of a ten-column table. Recently deleted below 640 px (#466) shares these rules under
+ * its own .deleted__* names (its few extras are at the end of the file). The
+ * breakpoint is the JS one (useMediaQuery); the card list is rendered
  * only then, so nothing here hides anything. Each fact is a label over its value. */
-.ops__cards {
+.ops__cards,
+.deleted__cards {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.ops__job {
+.ops__job,
+.deleted__card {
   padding: var(--space-md);
   border-bottom: 1px solid var(--color-border);
 }
 
-.ops__job:last-child {
+.ops__job:last-child,
+.deleted__card:last-child {
   border-bottom: 0;
 }
 
-.ops__job-head {
+.ops__job-head,
+.deleted__head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1164,33 +1170,39 @@ mark {
   margin: 0 0 var(--space-sm);
 }
 
-.ops__job-head a {
+.ops__job-head a,
+.deleted__head a {
   display: inline-flex;
   align-items: center;
   min-width: var(--touch-target);
   min-height: var(--touch-target);
 }
 
-.ops__facts {
+.ops__facts,
+.deleted__facts {
   margin: 0;
 }
 
-.ops__fact + .ops__fact {
+.ops__fact + .ops__fact,
+.deleted__fact + .deleted__fact {
   margin-top: var(--space-sm);
 }
 
-.ops__fact dt {
+.ops__fact dt,
+.deleted__fact dt {
   color: var(--color-muted);
   font-size: 14px;
   font-weight: 600;
 }
 
-.ops__fact dd {
+.ops__fact dd,
+.deleted__fact dd {
   margin: 0;
 }
 
 /* A short verb label never breaks, as in the table; "Show full error" may wrap. */
-.ops__job .btn {
+.ops__job .btn,
+.deleted__card .btn {
   white-space: nowrap;
   overflow-wrap: normal;
   word-break: normal;
@@ -1200,21 +1212,51 @@ mark {
   white-space: normal;
 }
 
-.ops__job .ops__confirm {
+.ops__job .ops__confirm,
+.deleted__confirm {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-sm);
 }
 
-.ops__job .ops__confirm > p {
+.ops__job .ops__confirm > p,
+.deleted__confirm > p {
   flex-basis: 100%;
   margin: 0;
 }
 
-.ops__job .ops__confirm .btn + .btn {
+.ops__job .ops__confirm .btn + .btn,
+.deleted__confirm .btn + .btn {
   margin-left: 0;
 }
 
 .ops__job pre {
   margin: var(--space-sm) 0;
+}
+
+/* Recently deleted cards (#466): a long or unbroken title wraps inside the card
+ * instead of widening it; the heading line is the title and its YouTube link. */
+.deleted__head {
+  font-weight: 600;
+}
+
+.deleted__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.deleted__fact dd {
+  overflow-wrap: anywhere;
+}
+
+/* The "Open video" link of a restored row: a 44 px tap target like the buttons. */
+.deleted__fact dd a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+}
+
+.deleted__confirm .alert {
+  flex-basis: 100%;
+  margin: 0;
 }
