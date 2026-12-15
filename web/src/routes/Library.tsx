@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { KEEP_SCROLL, showListTop } from '../lib/scroll'
+import type { components } from '../api'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { AddVideoForm } from '../components/AddVideoForm'
 import { AddVideosForm } from '../components/AddVideosForm'
@@ -24,6 +25,7 @@ import {
   type VideoSort,
   type VideoStatus,
 } from '../lib/library'
+import { NARROW_LAYOUT_QUERY, useMediaQuery } from '../lib/useMediaQuery'
 
 // The notices a delete elsewhere may hand over: #232 (video), #340 (channel).
 const NOTICE = /^(Video deleted|Channel deleted( · \d+ videos? removed)?)$/
@@ -60,6 +62,9 @@ export function Library() {
     for (const key of invalidKeys.split(',')) next.delete(key)
     setParams(next, { replace: true })
   }, [invalidKeys, params, setParams])
+
+  // A table from 640 px up, stacked cards below (#466); no matchMedia means the table.
+  const wide = useMediaQuery(NARROW_LAYOUT_QUERY, true)
 
   const reversed = isReversedRange(state)
   const q = useVideos(state, !reversed)
@@ -361,7 +366,63 @@ export function Library() {
             </div>
           )}
 
-          {data !== undefined && data.items.length > 0 && (
+          {data !== undefined && data.items.length > 0 && !wide && (
+            <>
+              <div className="row library__sort" role="group" aria-label="Sort">
+                {SORTS.map(([label, sort]) => (
+                  <SortButton key={sort} label={label} sort={sort} state={state} onSort={sortBy} />
+                ))}
+              </div>
+              <div className="card card--flush" role="region" aria-label="Videos">
+                <ul className="library__cards">
+                  {data.items.map((v) => (
+                    <li key={v.video_id} className="library__card">
+                      <div className="library__head">
+                        <label className="library__select">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${videoName(v)}`}
+                            checked={selected.has(v.video_id)}
+                            disabled={busy}
+                            onChange={() => toggle(v.video_id)}
+                          />
+                        </label>
+                        <Link className="library__title" to={`/videos/${v.video_id}`} viewTransition>
+                          {v.title ?? v.video_id}
+                        </Link>
+                      </div>
+                      <dl className="library__facts">
+                        <div className="library__fact">
+                          <dt>Channel</dt>
+                          <dd>
+                            <ChannelCell v={v} onPick={(id) => go({ channels: [id] })} />
+                          </dd>
+                        </div>
+                        <div className="library__fact">
+                          <dt>Published</dt>
+                          <dd>{publishedDate(v.published_at) ?? 'Date unknown'}</dd>
+                        </div>
+                        <div className="library__fact">
+                          <dt>Status</dt>
+                          <dd>
+                            <StatusBadge v={v} />
+                          </dd>
+                        </div>
+                        <div className="library__fact">
+                          <dt>Transcript</dt>
+                          <dd>
+                            <TranscriptCell v={v} />
+                          </dd>
+                        </div>
+                      </dl>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </>
+          )}
+
+          {data !== undefined && data.items.length > 0 && wide && (
             <div className="card card--flush table-scroll" role="region" aria-label="Videos" tabIndex={0}>
               <table className="table library-table">
                 <thead>
@@ -375,54 +436,32 @@ export function Library() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map((v) => {
-                    const status = statusLabel(v)
-                    const id = v.channel_id
-                    return (
-                      <tr key={v.video_id}>
-                        <td>
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${v.title === null || v.title === '' ? v.video_id : v.title}`}
-                            checked={selected.has(v.video_id)}
-                            disabled={busy}
-                            onChange={() => toggle(v.video_id)}
-                          />
-                        </td>
-                        <td>
-                          <Link to={`/videos/${v.video_id}`} viewTransition>{v.title ?? v.video_id}</Link>
-                        </td>
-                        <td>
-                          {id !== null ? (
-                            <button className="btn" type="button" onClick={() => go({ channels: [id] })}>
-                              {v.channel_title ?? id}
-                            </button>
-                          ) : (
-                            (v.channel_title ?? 'Unknown channel')
-                          )}
-                        </td>
-                        <td>{publishedDate(v.published_at) ?? 'Date unknown'}</td>
-                        <td>
-                          <span className={`badge badge--${statusTone(v.status)}`}>
-                            <span>{status.label}</span>
-                            {status.detail !== null && (
-                              <>
-                                {' '}
-                                (<span>{status.detail}</span>)
-                              </>
-                            )}
-                          </span>
-                        </td>
-                        <td>
-                          {v.has_transcript ? (
-                            <Link to={`/videos/${v.video_id}/transcript`}>Transcript</Link>
-                          ) : (
-                            <span className="muted">Not yet</span>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })}
+                  {data.items.map((v) => (
+                    <tr key={v.video_id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${videoName(v)}`}
+                          checked={selected.has(v.video_id)}
+                          disabled={busy}
+                          onChange={() => toggle(v.video_id)}
+                        />
+                      </td>
+                      <td>
+                        <Link to={`/videos/${v.video_id}`} viewTransition>{v.title ?? v.video_id}</Link>
+                      </td>
+                      <td>
+                        <ChannelCell v={v} onPick={(id) => go({ channels: [id] })} />
+                      </td>
+                      <td>{publishedDate(v.published_at) ?? 'Date unknown'}</td>
+                      <td>
+                        <StatusBadge v={v} />
+                      </td>
+                      <td>
+                        <TranscriptCell v={v} />
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -459,23 +498,79 @@ interface SortHeaderProps {
   onSort: (sort: VideoSort) => void
 }
 
-function SortHeader({ label, sort, state, onSort }: SortHeaderProps) {
+const SORTS: readonly (readonly [string, VideoSort])[] = [
+  ['Title', 'title'],
+  ['Channel', 'channel'],
+  ['Published', 'published'],
+  ['Status', 'status'],
+]
+
+function SortHeader(props: SortHeaderProps) {
+  const index = props.state.sorts.findIndex((pair) => pair.sort === props.sort)
+  const pair = index < 0 ? null : props.state.sorts[index] as SortKey
+  return (
+    <th scope="col" aria-sort={index === 0 && pair !== null ? direction(pair.order) : undefined}>
+      <SortButton {...props} />
+    </th>
+  )
+}
+
+// The press button of a column: the table header's and, below 640 px, the Sort group's.
+function SortButton({ label, sort, state, onSort }: SortHeaderProps) {
   const index = state.sorts.findIndex((pair) => pair.sort === sort)
   const pair = index < 0 ? null : state.sorts[index] as SortKey
   // What a press gives: the primary key flips, any other column starts at its default.
   const action = index === 0 && pair !== null ? opposite(pair.order) : defaultOrder(sort)
   return (
-    <th scope="col" aria-sort={index === 0 && pair !== null ? direction(pair.order) : undefined}>
-      <button
-        className="btn"
-        type="button"
-        onClick={() => onSort(sort)}
-        aria-label={`Sort by ${label} ${direction(action)}`}
-      >
-        {label}
-        {pair !== null ? `${index > 0 ? ` ${index + 1}` : ''} ${pair.order === 'asc' ? '↑' : '↓'}` : ''}
-      </button>
-    </th>
+    <button
+      className="btn"
+      type="button"
+      onClick={() => onSort(sort)}
+      aria-label={`Sort by ${label} ${direction(action)}`}
+    >
+      {label}
+      {pair !== null ? `${index > 0 ? ` ${index + 1}` : ''} ${pair.order === 'asc' ? '↑' : '↓'}` : ''}
+    </button>
+  )
+}
+
+type RowVideo = components['schemas']['VideoItem']
+
+function videoName(v: RowVideo): string {
+  return v.title === null || v.title === '' ? v.video_id : v.title
+}
+
+function ChannelCell({ v, onPick }: { v: RowVideo; onPick: (channelId: string) => void }) {
+  const id = v.channel_id
+  return id !== null ? (
+    <button className="btn" type="button" onClick={() => onPick(id)}>
+      {v.channel_title ?? id}
+    </button>
+  ) : (
+    <>{v.channel_title ?? 'Unknown channel'}</>
+  )
+}
+
+function StatusBadge({ v }: { v: RowVideo }) {
+  const status = statusLabel(v)
+  return (
+    <span className={`badge badge--${statusTone(v.status)}`}>
+      <span>{status.label}</span>
+      {status.detail !== null && (
+        <>
+          {' '}
+          (<span>{status.detail}</span>)
+        </>
+      )}
+    </span>
+  )
+}
+
+function TranscriptCell({ v }: { v: RowVideo }) {
+  return v.has_transcript ? (
+    <Link to={`/videos/${v.video_id}/transcript`}>Transcript</Link>
+  ) : (
+    <span className="muted">Not yet</span>
   )
 }
 

@@ -603,36 +603,37 @@ form:not(.filters) > .input + .btn {
 }
 
 /*
- * Library list: Select, Published, Status and Transcript never break inside
- * their content; Title and Channel take the remaining width and wrap between
- * words, so the whole row fits a ~950px viewport without sideways scrolling.
- * A short channel name stays on one line; only a long one wraps. Below that
- * the table still scrolls inside .table-scroll.
+ * Library list: Select, Published and Transcript never break inside their
+ * content; Title, Channel and Status (whose failure detail can be long) take the
+ * remaining width and wrap between words, so the whole row fits a 640px viewport
+ * (200% zoom on 1280px) without sideways scrolling; a failed status wraps its
+ * detail between words instead of widening its column. A short channel name stays on one line; only a long one wraps.
+ * The cards (#466) take over below 640px.
  */
 .library-table {
-  min-width: 40rem;
+  min-width: 36rem;
 }
 
 .library-table th,
 .library-table td {
-  padding: 0.75rem;
+  padding: 0.75rem 0.375rem;
 }
 
 .library-table th,
 .library-table td:nth-child(1),
 .library-table td:nth-child(4),
-.library-table td:nth-child(5),
 .library-table td:nth-child(6) {
   white-space: nowrap;
   overflow-wrap: normal;
 }
 
-.library-table td:nth-child(3) {
+.library-table td:nth-child(3),
+.library-table td:nth-child(5) {
   overflow-wrap: normal;
 }
 
 .library-table td:nth-child(2) {
-  min-width: 6rem;
+  min-width: 5rem;
 }
 
 /* .btn breaks anywhere; here it may only break between words. */
@@ -1157,7 +1158,8 @@ mark {
  * only then, so nothing here hides anything. Each fact is a label over its value. */
 .ops__cards,
 .deleted__cards,
-.compare__cards {
+.compare__cards,
+.library__cards {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1165,20 +1167,23 @@ mark {
 
 .ops__job,
 .deleted__card,
-.compare__card {
+.compare__card,
+.library__card {
   padding: var(--space-md);
   border-bottom: 1px solid var(--color-border);
 }
 
 .ops__job:last-child,
 .deleted__card:last-child,
-.compare__card:last-child {
+.compare__card:last-child,
+.library__card:last-child {
   border-bottom: 0;
 }
 
 .ops__job-head,
 .deleted__head,
-.compare__head {
+.compare__head,
+.library__head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1187,7 +1192,8 @@ mark {
 }
 
 .ops__job-head a,
-.deleted__head a {
+.deleted__head a,
+.library__head a {
   display: inline-flex;
   align-items: center;
   min-width: var(--touch-target);
@@ -1196,19 +1202,22 @@ mark {
 
 .ops__facts,
 .deleted__facts,
-.compare__facts {
+.compare__facts,
+.library__facts {
   margin: 0;
 }
 
 .ops__fact + .ops__fact,
 .deleted__fact + .deleted__fact,
-.compare__fact + .compare__fact {
+.compare__fact + .compare__fact,
+.library__fact + .library__fact {
   margin-top: var(--space-sm);
 }
 
 .ops__fact dt,
 .deleted__fact dt,
-.compare__fact dt {
+.compare__fact dt,
+.library__fact dt {
   color: var(--color-muted);
   font-size: 14px;
   font-weight: 600;
@@ -1216,7 +1225,8 @@ mark {
 
 .ops__fact dd,
 .deleted__fact dd,
-.compare__fact dd {
+.compare__fact dd,
+.library__fact dd {
   margin: 0;
 }
 
@@ -1300,4 +1310,47 @@ mark {
 .deleted__confirm .alert {
   flex-basis: 100%;
   margin: 0;
+}
+
+/* Library cards (#466): the select box and the title are the heading line; the
+ * box is a label of 44 x 44 px so it is a real tap target. A long title or channel
+ * name wraps inside the card; the Sort group above the list wraps onto more lines. */
+.library__head {
+  flex-wrap: nowrap;
+  gap: 0;
+  font-weight: 600;
+}
+
+.library__select {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-target);
+  height: var(--touch-target);
+}
+
+.library__select input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+}
+
+.library__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.library__fact dd {
+  overflow-wrap: anywhere;
+}
+
+.library__fact dd a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+}
+
+.library__sort {
+  margin: 0 0 var(--space-md);
 }

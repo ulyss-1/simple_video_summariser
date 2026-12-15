@@ -152,7 +152,11 @@ In print (`@media print`), links take the text colour and lose their underline.
   page is a stack, per row a `<li>` headed by the time window or field name, then a `<dl>` with A's cell over B's under
   the wide header text (`Analysis A (<label>)`, `Analysis B (<label>)`), so B and its Seek buttons are on screen; the
   TL;DR, Speakers and Topics tables become one such `<dl>`; the regions keep their labels and lose `tabIndex`. The other
-  wide tables still scroll inside their region and can overflow a phone (#466, items 4 to 7 still open).
+  Library (#466 item 4) uses the 640 px switch as well: below it each video is a card (the select box and the title link
+  as the heading line, then a `<dl>` Channel, Published, Status, Transcript), the four sort buttons sit in a
+  `role="group" aria-label="Sort"` above the list, and the region keeps its label "Videos" and loses `tabIndex`; the table
+  cells are tuned so it fits 640 px. The other wide tables (catalog, playlist import, Ops channels needing attention) still
+  scroll inside their region and can overflow a phone (#466, items 5 to 7 still open).
 - **Dark mode:** none at the time of this audit; since #211 the SPA is light + dark (§11). The printable page hard-codes
   `background: #fff`.
 
@@ -182,6 +186,7 @@ In print (`@media print`), links take the text colour and lose their underline.
 | `SearchForm`, `ResultItem`, `TimestampLink` | `Search.tsx` | `TimestampLink` is a `<Link aria-label="Open at M:SS"><time>`, the link form of a timestamp for pages with no player (#129 will take it over) |
 | `Picker`, `Notices`, `SideBySide`, `Aligned`, `Details` | `Compare.tsx` | Two-column comparison tables from 640 px up; below it (`NARROW_LAYOUT_QUERY`, #466) the same regions hold stacked blocks: `Aligned` and `Details` one `<li class="compare__card">` per row (heading line, then `Stack`, a `<dl>` of A over B, each `<dt>` the table's header text), `SideBySide` the `Stack` alone. `Picker`, `Notices` and the one-run fallback do not change. The seek buttons keep their 44 px hit area |
 | `Filters`, `JobsList`, `JobItem` | `Ops.tsx` | Filter selects; the jobs region. `JobsList` holds per-job state (confirmations, expanded error, request in flight) and picks the layout; `JobItem` is a `<tr>` (1152 px and up) or an `<li>` card (below), with the inline retry / cancel confirmations and the error disclosure in the same place in both (#462) |
+| `Library`, `SortButton`, `ChannelCell`, `StatusBadge`, `TranscriptCell` | `Library.tsx` | The videos region: the table from 640 px up (`NARROW_LAYOUT_QUERY`), below it one `<li class="library__card">` per video and a "Sort" group of the same four `SortButton`s the table headers hold (`SortHeader` is `<th aria-sort>` around one). Selection and the delete confirmation live in `Library`, above the switch (#466) |
 | `DepthList` | `Ops.tsx` | The queue-depth region: a table from 640 px up (`NARROW_LAYOUT_QUERY`), one `<li>` card per kind below it (kind as heading, a `<dl>` with every state, `dead` last), reusing the `.ops__job` / `.ops__facts` rules; the Ops jobs list keeps its own 1152 px switch (#466) |
 | `DeletedList`, `DeletedItem` | `RecentlyDeleted.tsx` | The deleted-videos region. `DeletedList` holds per-row state (confirming, done, conflict, busy, error) and picks the layout with `NARROW_LAYOUT_QUERY`; `DeletedItem` is a `<tr>` (640 px and up) or an `<li>` card (below), the restore confirmation in the same place in both (#466) |
 | `JobProgress` | `components/JobProgress.tsx` | Ops "Progress" column and the video page (#245). Transcribe jobs only: running shows `NN%`, a native `<progress>`, "Elapsed …" and "about N min left" (plus "(rough)" when the estimate rests on the default RTF); pending shows "estimated about N min"; every other kind and state renders nothing. If `updated_at` is 90 s old or more while running, the ETA is replaced by `<strong role="status">no update for N min</strong>` (bold text: no warning colour exists until #124) |
@@ -615,6 +620,16 @@ On success the same live line, now focused (`tabIndex={-1}`), reads "Deleted N
 videos" (plus " · M were already deleted"). Errors keep the confirmation open
 with a `role="alert"` and fixed text per status (422, 429, 503, other); the API
 is all-or-nothing, so nothing is shown as deleted after an error.
+
+Below 640 px (#466 item 4) the list is cards (`.library__card`): a 44 x 44 px label
+around the checkbox (same `aria-label`) and the title link as the heading line, then a
+`<dl>` Channel (the filter button, or the plain name), Published, Status (the badge) and
+Transcript (link or "Not yet"). The sort buttons of the table headers move to a
+`role="group" aria-label="Sort"` above the cards with the same text, rank marks and
+`aria-label`s; `aria-sort` stays on the table's `<th>`. The selection, the group above
+and an open confirmation do not depend on the layout, so crossing 640 px keeps them.
+The table's Status column wraps between words and its cell padding is 0.375rem
+horizontally, so the table fits 640 px (200% zoom on 1280 px) without scrolling.
 
 ### 7.13 Playlist import (#343)
 
